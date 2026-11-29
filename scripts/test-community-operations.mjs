@@ -114,6 +114,27 @@ try{
  await api(A,path+'/slots/'+slot.id+'/check-in',u(d,{body:{ready:true},status:403}))
  await api(A,'/competition/queue',u(first,{body:{gameId:'cs16',mode:'TOURNAMENT'},status:400}))
  const watchFirst=watch(B,first)
+ if(process.env.BATTLE_TEST_STATE_MODE==='mongo-split'){
+  const checked=await api(A,path+'/slots/'+slot.id+'/check-in',u(first,{body:{ready:true}}))
+  assert(checked.slots.find(s=>s.id===slot.id).checkedIn.includes(first.user.id))
+  const created=await api(B,'/rooms',u(first,{body:{name:'Check-in fallback',gameId:'custom',capacity:2,visibility:'PRIVATE'},status:201}))
+  assert.equal((await api(A,path,u(d))).slots.find(s=>s.id===slot.id).checkedIn.length,0)
+  await api(A,'/rooms/'+created.id+'/leave',u(first,{method:'POST',status:204}))
+  const requests=[
+   [A,path+'/slots/'+slot.id+'/check-in',{ready:true}],
+   [B,'/rooms',{name:'Check-in race',gameId:'custom',capacity:2,visibility:'PRIVATE'}]
+  ]
+  const responses=await Promise.all(requests.map(async([node,endpoint,body])=>{
+   const r=await fetch(node.base+'/api/v1'+endpoint,{method:'POST',headers:{Authorization:'Bearer '+first.token,'Content-Type':'application/json'},body:JSON.stringify(body)})
+   return {status:r.status,data:await r.json()}
+  }))
+  assert.equal(responses[1].status,201,JSON.stringify(responses))
+  assert([200,409].includes(responses[0].status),JSON.stringify(responses))
+  assert.equal((await api(B,path,u(d))).slots.find(s=>s.id===slot.id).checkedIn.length,0)
+  await api(A,'/rooms/'+responses[1].data.id+'/leave',u(first,{method:'POST',status:204}))
+  console.log('PASS: scoped admission fallback clears tournament check-in; concurrent check-in/admission preserves exclusion')
+ }
+
  await api(A,path+'/slots/'+slot.id+'/check-in',u(first,{body:{ready:true}}))
  // Entering a manual queue invalidates prior event check-in.
  await api(B,'/competition/queue',u(first,{body:{gameId:'warcraft3',mode:'CASUAL'}}))

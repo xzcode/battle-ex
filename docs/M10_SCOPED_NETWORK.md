@@ -125,3 +125,5 @@ Windows and business CI remain release gates.
 
 The subsequent scoped business-read and compact lobby work is documented in
 [M10_SCOPED_BUSINESS_READS.md](M10_SCOPED_BUSINESS_READS.md).
+
+The later [schema-4 scoped activity upgrade](M10_SCOPED_ACTIVITY.md) supersedes the schema-3 deployment instructions and adds independent room admission and worker-mode queue ingress.

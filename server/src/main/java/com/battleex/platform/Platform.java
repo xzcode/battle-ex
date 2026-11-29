@@ -25,7 +25,7 @@ public final class Platform {
     public record User(UUID id, String username) {}
     public record Login(String token, Instant expiresAt, User user) {}
     public record Lobby(User user, long revision, int signedInUsers, List<RoomDirectory.RoomSummary> rooms,
-                        RoomDirectory.RoomView activeRoom, Map<UUID,String> memberNames, Competition.View competition,boolean moderationConfigured,boolean operationsConfigured,boolean compactRooms,int publicRoomCount) {}
+                        RoomDirectory.RoomView activeRoom, Map<UUID,String> memberNames, Competition.View competition,boolean moderationConfigured,boolean operationsConfigured,boolean compactRooms,int publicRoomCount,long activityVersion) {}
     public record Session(User user, Instant expiresAt, String digest) {}
     public static final class Unauthorized extends RuntimeException {
         public Unauthorized() { super("authentication required or invalid credentials"); }
@@ -76,6 +76,8 @@ public final class Platform {
     public boolean moderationConfigured(){return moderation.configured();}
     public boolean operationsConfigured(){return operations.configured();}
     public synchronized void configureWorkerMatching(boolean value){workerMatching=value;}
+    boolean workerMatchingEnabled(){return workerMatching;}
+    Competition scopedCompetition(){return new Competition(competition.authority());}
 
     public record StateDump(long revision,List<Session> sessions,List<RoomDirectory.StoredRoom> rooms,Competition.Dump competition,MatchArchive.Dump archive,Moderation.Dump moderation,Teams.Dump teams,Tournaments.Dump tournaments,Operations.Dump operations) {}
     public synchronized StateDump exportState(){
@@ -182,16 +184,19 @@ public final class Platform {
             var memberSession = byUser.get(member.userId());
             if (memberSession != null) names.put(member.userId(), memberSession.user().username());
         }
-        return new Lobby(s.user(), revision, byUser.size(), compact?List.of():rooms.listPublic(), room, Map.copyOf(names),competition.view(s.user().id()),moderation.configured(),operations.configured(),compact,rooms.publicCount());
+        return new Lobby(s.user(), revision, byUser.size(), compact?List.of():rooms.listPublic(), room, Map.copyOf(names),competition.view(s.user().id()),moderation.configured(),operations.configured(),compact,rooms.publicCount(),0L);
     }
     public synchronized RoomDirectory.PublicPage publicRooms(String token,RoomDirectory.PublicQuery query){
         require(token);return rooms.pagePublic(revision,query);
     }
-    public synchronized RoomDirectory.RoomView create(String token, String name, String gameId,
-                int capacity, RoomDirectory.Visibility visibility) {
+    static void validateRoomCreation(String name,String gameId,int capacity){
         if (capacity > 65) throw new IllegalArgumentException("current network engine supports at most 65 players per room");
         if (name == null || name.length() > 128 || gameId == null || gameId.length() > 128)
             throw new IllegalArgumentException("invalid room name or game ID");
+    }
+    public synchronized RoomDirectory.RoomView create(String token, String name, String gameId,
+                int capacity, RoomDirectory.Visibility visibility) {
+        validateRoomCreation(name,gameId,capacity);
         var actor=require(token).user().id();
         if(competition.queued(actor))throw new IllegalStateException("cancel matchmaking before creating a room");
         var result = rooms.create(actor, name, gameId, capacity, visibility);

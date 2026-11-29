@@ -5,7 +5,7 @@ export type GameBuild={gameId:string;sha256:string;fileVersion:string|null;archi
 export type Member={userId:string;ready:boolean;gameBuild?:GameBuild|null}
 export type RoomSummary={id:string;name:string;gameId:string;capacity:number;occupancy:number;state:RoomState}
 export type Room={id:string;networkId:string;name:string;gameId:string;capacity:number;visibility:Visibility;host:string;state:RoomState;revision:number;membershipRevision:number;members:Member[]}
-export type Lobby={user:User;revision:number;signedInUsers:number;rooms:RoomSummary[];activeRoom:Room|null;memberNames:Record<string,string>;competition?:CompetitionView;moderationConfigured?:boolean;operationsConfigured?:boolean;compactRooms?:boolean;publicRoomCount?:number}
+export type Lobby={user:User;revision:number;signedInUsers:number;rooms:RoomSummary[];activeRoom:Room|null;memberNames:Record<string,string>;competition?:CompetitionView;moderationConfigured?:boolean;operationsConfigured?:boolean;compactRooms?:boolean;publicRoomCount?:number;activityVersion?:number}
 export type PublicRoomPage={revision:number;offset:number;total:number;entries:RoomSummary[]}
 export type Login={token:string;expiresAt:string;user:User}
 export class ApiError extends Error {constructor(public status:number,message:string){super(message)}}
@@ -68,4 +68,4 @@ export type OperationOverview={signedIn:number;rooms:number;runningMatches:numbe
 export type OperatorSession={user:User;expiresAt:number;roomId:string|null;queued:boolean}
 export type OperatorRoom={id:string;name:string;gameId:string;visibility:string;state:string;host:string;members:number;capacity:number}
 
-export type StorageMetrics={mode:string;cachedVersion:number;transactionAttempts:number;rowCommits:number;retries:number;cacheHits:number;fullLoads:number;deltaLoads:number;changedRows:number;projectedReads:number;scopedRoomWrites?:number;scopedRelayWrites?:number;leaseReads?:number;scopedSnapshots?:number;snapshotFallbacks?:number}
+export type StorageMetrics={mode:string;cachedVersion:number;transactionAttempts:number;rowCommits:number;retries:number;cacheHits:number;fullLoads:number;deltaLoads:number;changedRows:number;projectedReads:number;scopedRoomWrites?:number;scopedRelayWrites?:number;leaseReads?:number;scopedSnapshots?:number;snapshotFallbacks?:number;scopedAdmissions?:number;scopedQueueWrites?:number;activityFallbacks?:number}

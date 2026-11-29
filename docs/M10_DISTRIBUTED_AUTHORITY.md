@@ -237,3 +237,5 @@ replica failover fixtures.
   reruns those, moderation, replica failover and existing Windows checks
   against the exact submitted source. No production deployment or
   actual-game certification was performed.
+
+The later [schema-4 scoped activity upgrade](M10_SCOPED_ACTIVITY.md) supersedes the schema-3 deployment instructions and adds independent room admission and worker-mode queue ingress.

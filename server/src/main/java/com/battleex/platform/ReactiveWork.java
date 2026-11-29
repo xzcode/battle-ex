@@ -56,6 +56,9 @@ public final class ReactiveWork implements DisposableBean {
     public Mono<com.battleex.room.RoomDirectory.PublicPage> publicRooms(Platform p,String token,com.battleex.room.RoomDirectory.PublicQuery query){return cluster.publicRooms(p,token,query,state);}
     public Mono<com.battleex.competition.Competition.History> history(Platform p,String token,int offset,int limit){return cluster.history(p,token,offset,limit,state);}
     public Mono<com.battleex.competition.Competition.Leaderboard> leaderboard(Platform p,String token,String game,int offset,int limit){return cluster.leaderboard(p,token,game,offset,limit,state);}
+    public Mono<com.battleex.room.RoomDirectory.RoomView> roomCreate(Platform p,String token,String name,String game,int capacity,com.battleex.room.RoomDirectory.Visibility visibility){return cluster.roomCreate(p,token,name,game,capacity,visibility,state);}
+    public Mono<com.battleex.room.RoomDirectory.RoomView> roomJoin(Platform p,String token,UUID id,String invite){return cluster.roomJoin(p,token,id,invite,state);}
+    public Mono<com.battleex.competition.Competition.View> queueWrite(Platform p,String token,String game,com.battleex.competition.Competition.Mode mode,String region,boolean cancel){return cluster.queueWrite(p,token,game,mode,region,cancel,state);}
     public Mono<com.battleex.room.RoomDirectory.RoomView> roomReady(Platform p,String token,java.util.UUID id,boolean value){return cluster.roomReady(p,token,id,value,state);}
     public Mono<com.battleex.room.RoomDirectory.RoomView> roomBuild(Platform p,String token,java.util.UUID id,com.battleex.room.RoomDirectory.GameBuild build){return cluster.roomBuild(p,token,id,build,state);}
     public Mono<java.util.Optional<com.battleex.network.RelayDirectory.Limits>> relayHeartbeat(com.battleex.network.NetworkAuthority n,String secret,com.battleex.network.RelayDirectory.Heartbeat h){return cluster.relayHeartbeat(n,secret,h,state);}

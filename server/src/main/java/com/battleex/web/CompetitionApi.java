@@ -17,11 +17,11 @@ public final class CompetitionApi {
 
     @PostMapping("/queue")
     Mono<Competition.View> enqueue(@RequestHeader(value="Authorization",required=false) String auth,@RequestBody Enqueue request){
-        return work.state(()->platform.enqueue(Api.bearer(auth),request.gameId(),request.mode(),request.region()));
+        return work.queueWrite(platform,Api.bearer(auth),request.gameId(),request.mode(),request.region(),false);
     }
     @DeleteMapping("/queue")
     Mono<Competition.View> cancel(@RequestHeader(value="Authorization",required=false) String auth){
-        return work.state(()->platform.cancelQueue(Api.bearer(auth)));
+        return work.queueWrite(platform,Api.bearer(auth),null,null,null,true);
     }
     @GetMapping("/leaderboard/{game}")
     Mono<Competition.Leaderboard> leaderboard(@RequestHeader(value="Authorization",required=false) String auth,

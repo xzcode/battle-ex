@@ -130,7 +130,7 @@ async function refreshRoomList(force=false){
 }
 watch(()=>[token.value,filter.value,search.value,compactRooms.value],()=>invalidateRoomList(true))
 watch(view,()=>{if(view.value==='lobby'){roomListDirty=true;roomListDue=0}})
-watch(()=>lobby.value?.revision,()=>{if(!roomListDirty){roomListDirty=true;roomListDue=Date.now()+350}})
+watch(()=>[lobby.value?.revision,lobby.value?.activityVersion,lobby.value?.publicRoomCount],()=>{if(!roomListDirty){roomListDirty=true;roomListDue=Date.now()+350}})
 function turnRoomPage(step:number){
  roomOffset.value=Math.max(0,roomOffset.value+step*roomPageSize)
  invalidateRoomList();publicPage.value=null;roomListDue=0;void refreshRoomList(true)
@@ -157,6 +157,9 @@ function applyLobby(next:Lobby){
  // Independent room mutations keep the authority revision unchanged.
  // Do not let a slower lobby response overwrite newer room-local state.
  const prior=lobby.value
+ // Scoped admissions and queue changes advance the authenticated session's
+ // activity sequence, even when global and per-room revisions do not move.
+ if(prior&&next.activityVersion!==undefined&&prior.activityVersion!==undefined&&next.activityVersion<prior.activityVersion)return
  if(prior&&prior.activeRoom&&next.activeRoom&&
     prior.activeRoom.id===next.activeRoom.id&&next.activeRoom.revision<prior.activeRoom.revision)return
  if(!prior||next.revision>=prior.revision){

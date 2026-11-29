@@ -50,15 +50,13 @@ public final class Api {
     @PostMapping("/rooms") @ResponseStatus(HttpStatus.CREATED)
     Mono<RoomDirectory.RoomView> create(@RequestHeader(value="Authorization", required=false) String auth,
                                        @RequestBody CreateRoom room) {
-        return work.state(() -> {
-            if (room.visibility() == null) throw new IllegalArgumentException("room visibility required");
-            return platform.create(bearer(auth),room.name(),room.gameId(),room.capacity(),room.visibility());
-        });
+        if (room.visibility() == null) throw new IllegalArgumentException("room visibility required");
+        return work.roomCreate(platform,bearer(auth),room.name(),room.gameId(),room.capacity(),room.visibility());
     }
     @PostMapping("/rooms/{id}/join")
     Mono<RoomDirectory.RoomView> join(@RequestHeader(value="Authorization", required=false) String auth,
                     @PathVariable UUID id, @RequestBody(required=false) JoinRoom request) {
-        return work.state(() -> platform.join(bearer(auth), id, request == null ? null : request.invite()));
+        return work.roomJoin(platform,bearer(auth),id,request==null?null:request.invite());
     }
     @PostMapping("/rooms/{id}/leave") @ResponseStatus(HttpStatus.NO_CONTENT)
     Mono<Void> leave(@RequestHeader(value="Authorization", required=false) String auth, @PathVariable UUID id) {

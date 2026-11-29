@@ -39,13 +39,13 @@ import static com.mongodb.client.model.Filters.*;
 final class SplitAuthority implements AutoCloseable {
     private static final String ID="battle-authority-v2",LEGACY="battle-authority-v1";
     private static final String META="authority_meta",JOURNAL="outbox_events";
-    private static final int SCHEMA=3,MAX_DELTA=4096;
-    private static final Set<String> INDEPENDENT=Set.of("rooms","relay_nodes","relay_generations","network_devices","relay_samples");
+    private static final int SCHEMA=4,MAX_DELTA=4096;
+    private static final Set<String> INDEPENDENT=Set.of("rooms","relay_nodes","relay_generations","network_devices","relay_samples","matchmaking_tickets");
     private static final String METRICS="relay_metrics";
     private static final Duration TIMEOUT=Duration.ofSeconds(12);
     private static final TransactionOptions TX=TransactionOptions.builder()
         .readConcern(ReadConcern.SNAPSHOT).writeConcern(WriteConcern.MAJORITY).readPreference(ReadPreference.primary()).build();
-    private static final class Conflict extends RuntimeException {}
+    static final class Conflict extends RuntimeException {}
     private record Cached(long version,SplitSchema.State state){}
     private record Read(Document meta,Cached cached){}
     private record Decision<T>(Cached next,T result,Map<SplitSchema.Key,Document> upserts,Set<SplitSchema.Key> deletes){}
@@ -56,31 +56,33 @@ final class SplitAuthority implements AutoCloseable {
     private final ObjectMapper json;
     private final SplitSchema schema;
     final SplitReadModels reads;
+    final SplitActivityWrites activity;
     private final String fingerprint;
     private final boolean migrate;
     private final AtomicReference<Cached> cache=new AtomicReference<>();
     private record LobbyNotice(long revision,Set<UUID> recipients){}
     private final Sinks.Many<LobbyNotice> notifications=Sinks.many().multicast().directBestEffort();
-    private volatile Disposable watcher,roomWatcher;
+    private volatile Disposable watcher,roomWatcher,ticketWatcher;
     private final LongAdder attempts=new LongAdder(),commits=new LongAdder(),retriesCount=new LongAdder(),
-            cacheHits=new LongAdder(),fullLoads=new LongAdder(),deltaLoads=new LongAdder(),changedRows=new LongAdder(),projectedReads=new LongAdder(),scopedRoomWrites=new LongAdder(),scopedRelayWrites=new LongAdder(),leaseReads=new LongAdder(),scopedSnapshots=new LongAdder(),snapshotFallbacks=new LongAdder();
+            cacheHits=new LongAdder(),fullLoads=new LongAdder(),deltaLoads=new LongAdder(),changedRows=new LongAdder(),projectedReads=new LongAdder(),scopedRoomWrites=new LongAdder(),scopedRelayWrites=new LongAdder(),leaseReads=new LongAdder(),scopedSnapshots=new LongAdder(),snapshotFallbacks=new LongAdder(),scopedAdmissions=new LongAdder(),scopedQueueWrites=new LongAdder(),activityFallbacks=new LongAdder();
     ClusterAuthority.StorageMetrics metrics(){
         Cached c=cache.get();
         return new ClusterAuthority.StorageMetrics("mongo-split",c==null?0:c.version(),attempts.sum(),commits.sum(),
-                retriesCount.sum(),cacheHits.sum(),fullLoads.sum(),deltaLoads.sum(),changedRows.sum(),projectedReads.sum(),scopedRoomWrites.sum(),scopedRelayWrites.sum(),leaseReads.sum(),scopedSnapshots.sum(),snapshotFallbacks.sum());
+                retriesCount.sum(),cacheHits.sum(),fullLoads.sum(),deltaLoads.sum(),changedRows.sum(),projectedReads.sum(),scopedRoomWrites.sum(),scopedRelayWrites.sum(),leaseReads.sum(),scopedSnapshots.sum(),snapshotFallbacks.sum(),scopedAdmissions.sum(),scopedQueueWrites.sum(),activityFallbacks.sum());
     }
     SplitAuthority(MongoClient client,MongoDatabase db,Platform platform,NetworkAuthority network,ObjectMapper json,String fingerprint,boolean migrate){
         this.client=client;this.db=db.withReadPreference(ReadPreference.primary()).withWriteConcern(WriteConcern.MAJORITY);this.platform=platform;this.network=network;this.json=json;
         this.schema=new SplitSchema(json);this.fingerprint=fingerprint;this.migrate=migrate;
-        this.reads=new SplitReadModels(this,platform);
+        this.reads=new SplitReadModels(this,platform);this.activity=new SplitActivityWrites(this,platform);
     }
     MongoCollection<Document> col(String name){return db.getCollection(name).withReadPreference(ReadPreference.primary()).withWriteConcern(WriteConcern.MAJORITY);}
     private static Mono<Void> done(Publisher<?> p){return Mono.from(p).then();}
     private static boolean transientFailure(Throwable e){
-        return e instanceof Conflict||e instanceof MongoException m&&!unknownCommit(e)&&m.hasErrorLabel(MongoException.TRANSIENT_TRANSACTION_ERROR_LABEL);
+        return e instanceof Conflict||e instanceof MongoException m&&!unknownCommit(e)&&
+                (m.hasErrorLabel(MongoException.TRANSIENT_TRANSACTION_ERROR_LABEL)||m.getCode()==11000);
     }
     private static boolean unknownCommit(Throwable e){return e instanceof MongoException m&&m.hasErrorLabel(MongoException.UNKNOWN_TRANSACTION_COMMIT_RESULT_LABEL);}
-    private <T> Mono<T> transaction(Function<ClientSession,Mono<T>> work){
+    <T> Mono<T> transaction(Function<ClientSession,Mono<T>> work){
         return Mono.usingWhen(Mono.from(client.startSession()),s->Mono.defer(()->{
             attempts.increment();s.startTransaction(TX);
             return work.apply(s).flatMap(result->Mono.defer(()->done(s.commitTransaction()))
@@ -123,6 +125,8 @@ final class SplitAuthority implements AutoCloseable {
             Map.entry("team_members",Indexes.ascending("parent","ordinal")),
             Map.entry("tournament_entries",Indexes.ascending("parent","ordinal")),
             Map.entry("tournament_matches",Indexes.ascending("parent","ordinal")),
+            Map.entry("tournament_matches",Indexes.ascending("data.checkedIn")),
+            Map.entry("matches",Indexes.ascending("data.roomId","data.state")),
             Map.entry("audit_logs",Indexes.descending("ordinal")),
             Map.entry("relay_metrics",Indexes.ascending("node","minute")),
             Map.entry("replays",Indexes.compoundIndex(Indexes.ascending("data.matchId","data.createdAt","_id"))),
@@ -146,6 +150,8 @@ final class SplitAuthority implements AutoCloseable {
             Map.entry("network_allocations",Indexes.ascending("data.subnet"))
         )).concatMap(e->done(col(e.getKey()).createIndex(e.getValue(),new IndexOptions().unique(true))))
             .then().block(Duration.ofSeconds(60));
+        done(col("rooms").createIndex(Indexes.ascending("data.view.members.userId"),
+                new IndexOptions().unique(true).name("unique_active_room_member"))).block(Duration.ofSeconds(60));
         done(col(JOURNAL).createIndex(Indexes.ascending("createdAt"),new IndexOptions().expireAfter(24L,TimeUnit.HOURS))).block(Duration.ofSeconds(30));
         Cached initial=retries(transaction(s->Mono.from(col(META).find(s,eq("_id",ID)).first())
             .map(Optional::of).defaultIfEmpty(Optional.empty()).flatMap(found->{
@@ -177,11 +183,19 @@ final class SplitAuthority implements AutoCloseable {
                     notifyRoom(room);
                 }
             },e->{});
+        ticketWatcher=Flux.defer(()->Flux.from(col("matchmaking_tickets").watch()))
+            .retryWhen(Retry.backoff(Long.MAX_VALUE,Duration.ofMillis(250)).maxBackoff(Duration.ofSeconds(5)))
+            .subscribe(change->{
+                var key=change.getDocumentKey();
+                if(key!=null&&key.containsKey("_id")&&key.get("_id").isString())
+                    notifications.tryEmitNext(new LobbyNotice(-1L,Set.of(UUID.fromString(key.getString("_id").getValue()))));
+            },e->{});
 
     }
     private Mono<Cached> upgradeOrLoad(ClientSession session,Document m){
-        if(Objects.equals(m.getInteger("schema"),2)&&fingerprint.equals(m.getString("configuration"))){
-            if(!migrate)return Mono.error(new IllegalStateException("schema 2 authority present; explicit offline migration required"));
+        if(Set.of(2,3).contains(m.getInteger("schema"))&&fingerprint.equals(m.getString("configuration"))){
+            int previousSchema=m.getInteger("schema");
+            if(!migrate)return Mono.error(new IllegalStateException("schema "+previousSchema+" authority present; explicit offline migration required"));
             long before=number(m,"version");
             Document upgraded=new Document(m).append("schema",SCHEMA).append("version",before+1);
             // The prior binary's compare-and-set requires schema 2. It
@@ -189,7 +203,7 @@ final class SplitAuthority implements AutoCloseable {
             return full(session,upgraded).flatMap(c->{
                 // Validate the old stored rows before advancing the fence.
                 synchronized(platform){restore(c.state());}
-                return Mono.from(col(META).replaceOne(session,and(eq("_id",ID),eq("schema",2),eq("version",before),
+                return Mono.from(col(META).replaceOne(session,and(eq("_id",ID),eq("schema",previousSchema),eq("version",before),
                         eq("configuration",fingerprint)),upgraded))
                         .flatMap(r->r.getMatchedCount()==1?Mono.just(c):Mono.error(new Conflict()));
             });
@@ -321,6 +335,34 @@ final class SplitAuthority implements AutoCloseable {
         return Flux.fromIterable(operations.entrySet()).concatMap(e->Flux.fromIterable(e.getValue()).buffer(512)
             .concatMap(batch->done(col(e.getKey()).bulkWrite(s,batch,new BulkWriteOptions().ordered(true))))).then();
     }
+    Document roomRow(RoomDirectory.StoredRoom room){return schema.roomRow(room);}
+    Document entityRow(String id,Object value){return schema.entityRow(id,value);}
+    private Mono<Void> guardActivities(ClientSession s,Cached before,Decision<?> next){
+        Set<String> ids=SplitActivityWrites.affectedAccounts(before.state().rows(),next.upserts(),next.deletes());
+        return Flux.fromIterable(ids).buffer(256).concatMap(batch->done(col("sessions").updateMany(s,
+            in("_id",batch),Updates.inc("activityFence",1L)))).then();
+    }
+    Mono<Optional<RoomDirectory.RoomView>> roomCreate(String token,String name,String game,int capacity,RoomDirectory.Visibility visibility){
+        return activity.create(token,name,game,capacity,visibility).map(result->{
+            if(result.result().isEmpty())activityFallbacks.increment();
+            if(result.changed()){scopedAdmissions.increment();notifyRoom(result.result().orElseThrow());}
+            return result.result();
+        });
+    }
+    Mono<Optional<RoomDirectory.RoomView>> roomJoin(String token,UUID id,String invite){
+        return activity.join(token,id,invite).map(result->{
+            if(result.result().isEmpty())activityFallbacks.increment();
+            if(result.changed()){scopedAdmissions.increment();notifyRoom(result.result().orElseThrow());}
+            return result.result();
+        });
+    }
+    Mono<Optional<Competition.View>> queueWrite(String token,String game,Competition.Mode mode,String region,boolean cancel){
+        return activity.queue(token,game,mode,region,cancel).map(result->{
+            if(result.result().isEmpty())activityFallbacks.increment();
+            if(result.changed())scopedQueueWrites.increment();
+            return result.result();
+        });
+    }
     private <T> Mono<Decision<T>> save(ClientSession session,Cached before,Decision<T> next){
         if(next.next().version()==before.version())return Mono.just(next);
         var changes=new TreeSet<SplitSchema.Key>();changes.addAll(next.upserts().keySet());changes.addAll(next.deletes());
@@ -330,7 +372,7 @@ final class SplitAuthority implements AutoCloseable {
             .append("changes",reload?List.of():changes.stream().map(k->new Document("collection",k.collection()).append("id",k.id())).toList());
         return Mono.from(col(META).replaceOne(session,and(eq("_id",ID),eq("schema",SCHEMA),eq("configuration",fingerprint),eq("version",before.version())),meta(next.next())))
             .flatMap(result->result.getMatchedCount()==1?Mono.empty():Mono.error(new Conflict()))
-            .then(writeRows(session,next.upserts(),next.deletes())).then(done(col(JOURNAL).insertOne(session,journal))).thenReturn(next);
+            .then(guardActivities(session,before,next)).then(writeRows(session,next.upserts(),next.deletes())).then(done(col(JOURNAL).insertOne(session,journal))).thenReturn(next);
     }
     <T> Mono<T> execute(Callable<T> task,Scheduler worker){
         return retries(transaction(session->Mono.from(col(META).find(session,eq("_id",ID)).first())
@@ -346,7 +388,7 @@ final class SplitAuthority implements AutoCloseable {
     // Indexed, read-only projections do not reconstruct the domain snapshot
     // or acquire the JVM's Platform lock. All reads share one Mongo snapshot.
     <T> T value(Document row,Class<T> type){return json.convertValue(row.get("data"),type);}
-    private Mono<Platform.Session> session(ClientSession s,String token){
+    Mono<Platform.Session> session(ClientSession s,String token){
         if(token==null||!token.matches("[A-Za-z0-9_-]{43}"))return Mono.error(new Platform.Unauthorized());
         String digest;
         try{digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII)));}
@@ -389,14 +431,14 @@ final class SplitAuthority implements AutoCloseable {
             .onErrorMap(MongoException.class,e->new ClusterAuthority.Unavailable())
             .onErrorMap(java.util.concurrent.TimeoutException.class,e->new ClusterAuthority.Unavailable());
     }
-    private Mono<Document> metadata(ClientSession s){
+    Mono<Document> metadata(ClientSession s){
         return Mono.from(col(META).find(s,eq("_id",ID)).first()).switchIfEmpty(Mono.error(new ClusterAuthority.Unavailable()))
                 .map(m->{validate(m);return m;});
     }
-    private <T> Mono<Optional<T>> optionalValue(ClientSession s,String collection,String id,Class<T> type){
+    <T> Mono<Optional<T>> optionalValue(ClientSession s,String collection,String id,Class<T> type){
         return Mono.from(col(collection).find(s,eq("_id",id)).first()).map(d->Optional.of(value(d,type))).defaultIfEmpty(Optional.empty());
     }
-    private <T> Mono<T> scoped(Mono<T> task){
+    <T> Mono<T> scoped(Mono<T> task){
         return retries(task).timeout(TIMEOUT).onErrorMap(MongoException.class,e->new ClusterAuthority.Unavailable())
                 .onErrorMap(java.util.concurrent.TimeoutException.class,e->new ClusterAuthority.Unavailable());
     }
@@ -560,7 +602,10 @@ final class SplitAuthority implements AutoCloseable {
         return projection(token,(s,user)->{
             String id=user.user().id().toString();
             return Mono.from(col(META).find(s,eq("_id",ID)).first()).flatMap(m->
-                Mono.from(col("rooms").find(s,eq("data.view.members.userId",id)).first())
+                Mono.from(col("sessions").find(s,eq("_id",id)).projection(new Document("activityFence",1)).first())
+                    .switchIfEmpty(Mono.error(new Platform.Unauthorized()))
+                    .map(d->d.get("activityFence") instanceof Number n?n.longValue():0L)
+                    .flatMap(activityVersion->Mono.from(col("rooms").find(s,eq("data.view.members.userId",id)).first())
                 .map(d->Optional.of(value(d,RoomDirectory.StoredRoom.class).view())).defaultIfEmpty(Optional.empty())
                 .flatMap(room->publicSummary(s,compact).flatMap(publicRooms->
                         Mono.from(col("sessions").countDocuments(s,gt("expiresEpoch",Instant.now().toEpochMilli())))
@@ -576,9 +621,9 @@ final class SplitAuthority implements AutoCloseable {
                                             Competition.Match pending=matches.stream().filter(v->v.state()==Competition.State.AWAITING_RESULT).findFirst().orElse(null);
                                             return new Platform.Lobby(user.user(),number(m,"revision"),Math.toIntExact(count),publicRooms.entries(),room.orElse(null),Map.copyOf(names),
                                                     new Competition.View(ticket.orElse(null),active,pending,platform.rankedGames()),
-                                                    platform.moderationConfigured(),platform.operationsConfigured(),compact,publicRooms.total());
+                                                    platform.moderationConfigured(),platform.operationsConfigured(),compact,publicRooms.total(),activityVersion);
                                         })));
-                        }))));
+                        })))));
         });
     }
 
@@ -587,5 +632,5 @@ final class SplitAuthority implements AutoCloseable {
                 .map(m->{validate(m);return true;}).defaultIfEmpty(false)
                 .timeout(Duration.ofSeconds(3)).onErrorReturn(false);
     }
-    @Override public void close(){if(watcher!=null)watcher.dispose();if(roomWatcher!=null)roomWatcher.dispose();notifications.tryEmitComplete();}
+    @Override public void close(){if(watcher!=null)watcher.dispose();if(roomWatcher!=null)roomWatcher.dispose();if(ticketWatcher!=null)ticketWatcher.dispose();notifications.tryEmitComplete();}
 }

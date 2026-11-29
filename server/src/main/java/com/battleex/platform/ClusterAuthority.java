@@ -59,8 +59,8 @@ public final class ClusterAuthority implements SmartInitializingSingleton, Dispo
         public Unavailable(){super("shared authority unavailable; retry later");}
     }
     private static final class Conflict extends RuntimeException {}
-    public record StorageMetrics(String mode,long cachedVersion,long transactionAttempts,long rowCommits,long retries,long cacheHits,long fullLoads,long deltaLoads,long changedRows,long projectedReads,long scopedRoomWrites,long scopedRelayWrites,long leaseReads,long scopedSnapshots,long snapshotFallbacks) {}
-    public StorageMetrics storageMetrics(){return split==null?new StorageMetrics(enabled?"mongo":"memory",0,0,0,0,0,0,0,0,0,0,0,0,0,0):split.metrics();}
+    public record StorageMetrics(String mode,long cachedVersion,long transactionAttempts,long rowCommits,long retries,long cacheHits,long fullLoads,long deltaLoads,long changedRows,long projectedReads,long scopedRoomWrites,long scopedRelayWrites,long leaseReads,long scopedSnapshots,long snapshotFallbacks,long scopedAdmissions,long scopedQueueWrites,long activityFallbacks) {}
+    public StorageMetrics storageMetrics(){return split==null?new StorageMetrics(enabled?"mongo":"memory",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0):split.metrics();}
     public Mono<MatchArchive.Detail> matchDetail(Platform p,String token,UUID id,Scheduler worker){return splitMode&&ready?split.reads.matchDetail(token,id):execute(()->p.matchDetail(token,id),worker);}
     public Mono<List<MatchArchive.Live>> liveMatches(Platform p,String token,Scheduler worker){return splitMode&&ready?split.reads.liveMatches(token):execute(()->p.liveMatches(token),worker);}
     public Mono<Moderation.Page<Moderation.Report>> ownReports(Platform p,String token,int offset,int limit,Scheduler worker){return splitMode&&ready?split.reads.ownReports(token,offset,limit):execute(()->p.ownReports(token,offset,limit),worker);}
@@ -84,6 +84,19 @@ public final class ClusterAuthority implements SmartInitializingSingleton, Dispo
     }
     public Mono<Competition.History> history(Platform p,String token,int offset,int limit,Scheduler worker){return splitMode&&ready?split.history(token,offset,limit):execute(()->p.matchHistory(token,offset,limit),worker);}
     public Mono<Competition.Leaderboard> leaderboard(Platform p,String token,String game,int offset,int limit,Scheduler worker){return splitMode&&ready?split.leaderboard(token,game,offset,limit):execute(()->p.leaderboard(token,game,offset,limit),worker);}
+    public Mono<RoomDirectory.RoomView> roomCreate(Platform p,String token,String name,String game,int capacity,RoomDirectory.Visibility visibility,Scheduler worker){
+        if(!splitMode||!ready)return execute(()->p.create(token,name,game,capacity,visibility),worker);
+        return split.roomCreate(token,name,game,capacity,visibility).flatMap(result->result.isPresent()?Mono.just(result.get()):execute(()->p.create(token,name,game,capacity,visibility),worker));
+    }
+    public Mono<RoomDirectory.RoomView> roomJoin(Platform p,String token,UUID id,String invite,Scheduler worker){
+        if(!splitMode||!ready)return execute(()->p.join(token,id,invite),worker);
+        return split.roomJoin(token,id,invite).flatMap(result->result.isPresent()?Mono.just(result.get()):execute(()->p.join(token,id,invite),worker));
+    }
+    public Mono<Competition.View> queueWrite(Platform p,String token,String game,Competition.Mode mode,String region,boolean cancel,Scheduler worker){
+        Callable<Competition.View> legacy=()->cancel?p.cancelQueue(token):p.enqueue(token,game,mode,region);
+        if(!splitMode||!ready||!p.workerMatchingEnabled())return execute(legacy,worker);
+        return split.queueWrite(token,game,mode,region,cancel).flatMap(result->result.isPresent()?Mono.just(result.get()):execute(legacy,worker));
+    }
     public Mono<RoomDirectory.RoomView> roomReady(Platform p,String token,UUID id,boolean ready,Scheduler worker){
         return splitMode&&this.ready?split.roomMutation(token,id,ready,null,false):execute(()->p.ready(token,id,ready),worker);
     }
@@ -146,7 +159,7 @@ public final class ClusterAuthority implements SmartInitializingSingleton, Dispo
         if(!enabled)return;
         Platform platform=platforms.getObject();NetworkAuthority network=networks.getObject();
         fingerprint=network.configurationFingerprint()+platform.competitionFingerprint();
-        if(splitMode){split=new SplitAuthority(client,database,platform,network,json,fingerprint,migrate);split.initialize();ready=true;LOG.info("Split MongoDB authority enabled (schema 3)");return;}
+        if(splitMode){split=new SplitAuthority(client,database,platform,network,json,fingerprint,migrate);split.initialize();ready=true;LOG.info("Split MongoDB authority enabled (schema 4)");return;}
         String payload;
         synchronized(platform){payload=encode(platform,network);}
         // Startup only. An existing authority must match the exact schema and

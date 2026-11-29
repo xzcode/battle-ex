@@ -134,3 +134,5 @@ GitHub business matrix automatically includes these updated fixtures.
   host, not a production throughput claim.
 - Native Windows and full business CI for the exact submitted follow-up
   remain pending; no production service/database or actual game was used.
+
+The later [schema-4 scoped activity upgrade](M10_SCOPED_ACTIVITY.md) supersedes the schema-3 deployment instructions and adds independent room admission and worker-mode queue ingress.

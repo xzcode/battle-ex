@@ -103,12 +103,13 @@ function leaseOf(peer){
  assert(verify(null,Buffer.concat([Buffer.from('network-ex/lease/v1\0'),raw]),keypair.publicKey,Buffer.from(sig,'base64url')))
  return JSON.parse(raw)
 }
-const v2=process.env.BATTLE_V2_JAR
-assert(v2,'set BATTLE_V2_JAR to the previously built, pinned schema-2 JAR')
+const previous=process.env.BATTLE_PREVIOUS_JAR||process.env.BATTLE_V2_JAR
+const previousSchema=Number(process.env.BATTLE_PREVIOUS_SCHEMA||2)
+assert([2,3].includes(previousSchema)&&previous,'pinned prior schema JAR required')
 const u=(user,extra={})=>({token:user.token,...extra})
 let old,A
 try{
- old=await start({},v2)
+ old=await start({},previous)
  const a=await account(old,'upgradea'),b=await account(old,'upgradeb')
  const room=await api(old,'/rooms',u(a,{body:{name:'Preserved private room',gameId:'custom',capacity:2,visibility:'PRIVATE'},status:201}))
  const invite=await api(old,'/rooms/'+room.id+'/invitation',u(a))
@@ -125,13 +126,13 @@ try{
  const originalHistory=await api(old,'/network/relays/relay-test/history',u(a))
  assert(originalHistory.minutes.some(m=>m.ingressBytes===47&&m.egressBytes===80))
  await stop(old.p)
- await assert.rejects(start(),/schema 2 authority present; explicit offline migration required/)
+ await assert.rejects(start(),new RegExp("schema "+previousSchema+" authority present; explicit offline migration required"))
  A=await start({BATTLE_MONGO_MIGRATE_LEGACY:'true'})
  assert.equal((await api(A,'/lobby',u(b))).activeRoom.id,room.id)
  assert.deepEqual(await api(A,'/rooms/'+room.id+'/invitation',u(a)),invite)
  const history=await api(A,'/network/relays/relay-test/history',u(a))
  assert.deepEqual(history.minutes,originalHistory.minutes)
- await assert.rejects(start({},v2),/split authority schema or configuration mismatch/)
+ await assert.rejects(start({},previous),/split authority schema or configuration mismatch/)
  // Refresh the same identity keys; the old data can still be used.
  await api(A,'/network/relay/heartbeat',{body:h,relaySecret:secret})
  await api(A,'/network/device',u(a,{body:da}));await api(A,'/network/device',u(b,{body:db}))
@@ -144,5 +145,5 @@ try{
  A=await start()
  assert.equal((await api(A,'/lobby',u(a))).activeRoom.id,room.id)
  assert((await api(A,'/network/relays/relay-test/history',u(a))).minutes.some(m=>m.ingressBytes===47))
- console.log('PASS: actual schema-2 binary migration requires opt-in, rejects old binary, preserves sessions, rooms, invitation, allocated IP and telemetry')
+ console.log('PASS: actual schema-'+previousSchema+' binary migration requires opt-in, rejects old binary, preserves sessions, rooms, invitation, allocated IP and telemetry')
 }finally{for(const s of sockets)s.close();await Promise.all([...processes].map(p=>stop(p)));rmSync(tmp,{recursive:true,force:true})}
