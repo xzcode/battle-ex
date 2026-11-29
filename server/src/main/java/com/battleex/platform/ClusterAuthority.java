@@ -1,5 +1,17 @@
 package com.battleex.platform;
 
+import java.util.*;
+
+import com.battleex.operations.Operations;
+
+import com.battleex.moderation.Moderation;
+
+import com.battleex.community.Tournaments;
+
+import com.battleex.community.Teams;
+
+import com.battleex.competition.MatchArchive;
+
 import com.battleex.network.NetworkAuthority;
 import com.battleex.network.RelayDirectory;
 import java.util.Optional;
@@ -49,7 +61,27 @@ public final class ClusterAuthority implements SmartInitializingSingleton, Dispo
     private static final class Conflict extends RuntimeException {}
     public record StorageMetrics(String mode,long cachedVersion,long transactionAttempts,long rowCommits,long retries,long cacheHits,long fullLoads,long deltaLoads,long changedRows,long projectedReads,long scopedRoomWrites,long scopedRelayWrites,long leaseReads,long scopedSnapshots,long snapshotFallbacks) {}
     public StorageMetrics storageMetrics(){return split==null?new StorageMetrics(enabled?"mongo":"memory",0,0,0,0,0,0,0,0,0,0,0,0,0,0):split.metrics();}
-    public Mono<Platform.Lobby> lobby(Platform p,String token,Scheduler worker){return splitMode&&ready?split.lobby(token):execute(()->p.lobby(token),worker);}
+    public Mono<MatchArchive.Detail> matchDetail(Platform p,String token,UUID id,Scheduler worker){return splitMode&&ready?split.reads.matchDetail(token,id):execute(()->p.matchDetail(token,id),worker);}
+    public Mono<List<MatchArchive.Live>> liveMatches(Platform p,String token,Scheduler worker){return splitMode&&ready?split.reads.liveMatches(token):execute(()->p.liveMatches(token),worker);}
+    public Mono<Moderation.Page<Moderation.Report>> ownReports(Platform p,String token,int offset,int limit,Scheduler worker){return splitMode&&ready?split.reads.ownReports(token,offset,limit):execute(()->p.ownReports(token,offset,limit),worker);}
+    public Mono<List<Moderation.Warning>> warnings(Platform p,String token,Scheduler worker){return splitMode&&ready?split.reads.warnings(token):execute(()->p.warnings(token),worker);}
+    public Mono<Moderation.Page<Moderation.Report>> reviewReports(Platform p,String token,String key,Moderation.Status status,int offset,int limit,Scheduler worker){return splitMode&&ready?split.reads.reviewReports(token,key,status,offset,limit):execute(()->p.reviewReports(token,key,status,offset,limit),worker);}
+    public Mono<Moderation.Page<Moderation.Suspension>> suspensions(Platform p,String token,String key,int offset,int limit,Scheduler worker){return splitMode&&ready?split.reads.suspensions(token,key,offset,limit):execute(()->p.suspensions(token,key,offset,limit),worker);}
+    public Mono<Operations.Access> operatorAccess(Platform p,String token,String key,Scheduler worker){return splitMode&&ready?split.reads.operatorAccess(token,key):execute(()->p.operatorAccess(token,key),worker);}
+    public Mono<Operations.Overview> overview(Platform p,String token,String key,Scheduler worker){return splitMode&&ready?split.reads.overview(token,key):execute(()->p.overview(token,key),worker);}
+    public Mono<List<Operations.Grant>> operatorRoles(Platform p,String token,String key,Scheduler worker){return splitMode&&ready?split.reads.operatorRoles(token,key):execute(()->p.operatorRoles(token,key),worker);}
+    public Mono<Teams.Page<Operations.Event>> operatorAudit(Platform p,String token,String key,int offset,int limit,Scheduler worker){return splitMode&&ready?split.reads.operatorAudit(token,key,offset,limit):execute(()->p.operatorAudit(token,key,offset,limit),worker);}
+    public Mono<Teams.Page<Operations.RoomRow>> operatorRooms(Platform p,String token,String key,int offset,int limit,Scheduler worker){return splitMode&&ready?split.reads.operatorRooms(token,key,offset,limit):execute(()->p.operatorRooms(token,key,offset,limit),worker);}
+    public Mono<Teams.Page<Operations.SessionRow>> operatorSessions(Platform p,String token,String key,int offset,int limit,Scheduler worker){return splitMode&&ready?split.reads.operatorSessions(token,key,offset,limit):execute(()->p.operatorSessions(token,key,offset,limit),worker);}
+    public Mono<Teams.Page<Teams.Team>> teams(Platform p,String token,String search,int offset,int limit,Scheduler worker){return splitMode&&ready?split.reads.teams(token,search,offset,limit):execute(()->p.teams(token,search,offset,limit),worker);}
+    public Mono<Optional<Teams.Team>> myTeam(Platform p,String token,Scheduler worker){return splitMode&&ready?split.reads.myTeam(token):execute(()->Optional.ofNullable(p.myTeam(token)),worker);}
+    public Mono<Teams.Detail> teamDetail(Platform p,String token,UUID id,Scheduler worker){return splitMode&&ready?split.reads.teamDetail(token,id):execute(()->p.teamDetail(token,id),worker);}
+    public Mono<Tournaments.Event> event(Platform p,String token,UUID id,Scheduler worker){return splitMode&&ready?split.reads.event(token,id):execute(()->p.event(token,id),worker);}
+    public Mono<Teams.Page<Tournaments.Event>> events(Platform p,String token,int offset,int limit,Scheduler worker){return splitMode&&ready?split.reads.events(token,offset,limit):execute(()->p.events(token,offset,limit),worker);}
+    public Mono<Platform.Lobby> lobby(Platform p,String token,boolean compact,Scheduler worker){return splitMode&&ready?split.lobby(token,compact):execute(()->p.lobby(token,compact),worker);}
+    public Mono<com.battleex.room.RoomDirectory.PublicPage> publicRooms(Platform p,String token,com.battleex.room.RoomDirectory.PublicQuery query,Scheduler worker){
+        return splitMode&&ready?split.publicRooms(token,query):execute(()->p.publicRooms(token,query),worker);
+    }
     public Mono<Competition.History> history(Platform p,String token,int offset,int limit,Scheduler worker){return splitMode&&ready?split.history(token,offset,limit):execute(()->p.matchHistory(token,offset,limit),worker);}
     public Mono<Competition.Leaderboard> leaderboard(Platform p,String token,String game,int offset,int limit,Scheduler worker){return splitMode&&ready?split.leaderboard(token,game,offset,limit):execute(()->p.leaderboard(token,game,offset,limit),worker);}
     public Mono<RoomDirectory.RoomView> roomReady(Platform p,String token,UUID id,boolean ready,Scheduler worker){

@@ -40,6 +40,24 @@ public final class RoomDirectory {
     }
     public record RoomSummary(UUID id, String name, String gameId, int capacity,
                               int occupancy, State state) {}
+    public record PublicPage(long revision,int offset,int total,List<RoomSummary> entries) {
+        public PublicPage {entries=List.copyOf(entries);}
+    }
+    /** The query contains only literal text, never caller-supplied regex. */
+    public record PublicQuery(String game,String search,int offset,int limit) {
+        public PublicQuery {
+            game=game==null?"":game.strip();
+            search=search==null?"":search.strip();
+            if(game.length()>128||search.length()>128||offset<0||limit<1||limit>200)
+                throw new IllegalArgumentException("invalid public room query");
+        }
+        public java.util.regex.Pattern pattern(){return java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(search),
+                java.util.regex.Pattern.CASE_INSENSITIVE|java.util.regex.Pattern.UNICODE_CASE);}
+        public boolean matches(RoomSummary room,java.util.regex.Pattern literal){
+            return (game.isEmpty()||game.equals(room.gameId()))&&(search.isEmpty()||
+                literal.matcher(room.name()).find()||literal.matcher(room.gameId()).find());
+        }
+    }
     public record Membership(UUID roomId, UUID networkId, long revision,
                              List<UUID> userIds) {
         public Membership { userIds = List.copyOf(userIds); }
@@ -264,6 +282,13 @@ public final class RoomDirectory {
     }
 
     public synchronized int count(){return rooms.size();}
+    public synchronized int publicCount(){return Math.toIntExact(rooms.values().stream().filter(r->r.visibility==Visibility.PUBLIC).count());}
+    public synchronized PublicPage pagePublic(long revision,PublicQuery query){
+        var literal=query.pattern();
+        var rows=listPublic().stream().filter(r->query.matches(r,literal)).sorted(java.util.Comparator.comparing(r->r.id().toString())).toList();
+        int from=Math.min(query.offset(),rows.size()),to=(int)Math.min((long)from+query.limit(),rows.size());
+        return new PublicPage(revision,query.offset(),rows.size(),rows.subList(from,to));
+    }
     public synchronized List<RoomSummary> listPublic() {
         return rooms.values().stream().filter(r -> r.visibility == Visibility.PUBLIC)
                 .map(r -> new RoomSummary(r.id, r.name, r.gameId, r.capacity,

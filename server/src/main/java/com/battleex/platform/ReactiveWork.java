@@ -1,5 +1,17 @@
 package com.battleex.platform;
 
+import java.util.*;
+
+import com.battleex.operations.Operations;
+
+import com.battleex.moderation.Moderation;
+
+import com.battleex.community.Tournaments;
+
+import com.battleex.community.Teams;
+
+import com.battleex.competition.MatchArchive;
+
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -23,7 +35,25 @@ public final class ReactiveWork implements DisposableBean {
             Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors())), 256, "battle-password");
 
     public ClusterAuthority.StorageMetrics storageMetrics(){return cluster.storageMetrics();}
-    public Mono<Platform.Lobby> lobby(Platform p,String token){return cluster.lobby(p,token,state);}
+    public Mono<MatchArchive.Detail> matchDetail(Platform p,String token,UUID id){return cluster.matchDetail(p,token,id,state);}
+    public Mono<List<MatchArchive.Live>> liveMatches(Platform p,String token){return cluster.liveMatches(p,token,state);}
+    public Mono<Moderation.Page<Moderation.Report>> ownReports(Platform p,String token,int offset,int limit){return cluster.ownReports(p,token,offset,limit,state);}
+    public Mono<List<Moderation.Warning>> warnings(Platform p,String token){return cluster.warnings(p,token,state);}
+    public Mono<Moderation.Page<Moderation.Report>> reviewReports(Platform p,String token,String key,Moderation.Status status,int offset,int limit){return cluster.reviewReports(p,token,key,status,offset,limit,state);}
+    public Mono<Moderation.Page<Moderation.Suspension>> suspensions(Platform p,String token,String key,int offset,int limit){return cluster.suspensions(p,token,key,offset,limit,state);}
+    public Mono<Operations.Access> operatorAccess(Platform p,String token,String key){return cluster.operatorAccess(p,token,key,state);}
+    public Mono<Operations.Overview> overview(Platform p,String token,String key){return cluster.overview(p,token,key,state);}
+    public Mono<List<Operations.Grant>> operatorRoles(Platform p,String token,String key){return cluster.operatorRoles(p,token,key,state);}
+    public Mono<Teams.Page<Operations.Event>> operatorAudit(Platform p,String token,String key,int offset,int limit){return cluster.operatorAudit(p,token,key,offset,limit,state);}
+    public Mono<Teams.Page<Operations.RoomRow>> operatorRooms(Platform p,String token,String key,int offset,int limit){return cluster.operatorRooms(p,token,key,offset,limit,state);}
+    public Mono<Teams.Page<Operations.SessionRow>> operatorSessions(Platform p,String token,String key,int offset,int limit){return cluster.operatorSessions(p,token,key,offset,limit,state);}
+    public Mono<Teams.Page<Teams.Team>> teams(Platform p,String token,String search,int offset,int limit){return cluster.teams(p,token,search,offset,limit,state);}
+    public Mono<Optional<Teams.Team>> myTeam(Platform p,String token){return cluster.myTeam(p,token,state);}
+    public Mono<Teams.Detail> teamDetail(Platform p,String token,UUID id){return cluster.teamDetail(p,token,id,state);}
+    public Mono<Tournaments.Event> event(Platform p,String token,UUID id){return cluster.event(p,token,id,state);}
+    public Mono<Teams.Page<Tournaments.Event>> events(Platform p,String token,int offset,int limit){return cluster.events(p,token,offset,limit,state);}
+    public Mono<Platform.Lobby> lobby(Platform p,String token,boolean compact){return cluster.lobby(p,token,compact,state);}
+    public Mono<com.battleex.room.RoomDirectory.PublicPage> publicRooms(Platform p,String token,com.battleex.room.RoomDirectory.PublicQuery query){return cluster.publicRooms(p,token,query,state);}
     public Mono<com.battleex.competition.Competition.History> history(Platform p,String token,int offset,int limit){return cluster.history(p,token,offset,limit,state);}
     public Mono<com.battleex.competition.Competition.Leaderboard> leaderboard(Platform p,String token,String game,int offset,int limit){return cluster.leaderboard(p,token,game,offset,limit,state);}
     public Mono<com.battleex.room.RoomDirectory.RoomView> roomReady(Platform p,String token,java.util.UUID id,boolean value){return cluster.roomReady(p,token,id,value,state);}

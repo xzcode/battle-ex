@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {spawn} from 'node:child_process'
+import {spawn,execFileSync} from 'node:child_process'
 import {createHash,randomBytes,randomUUID} from 'node:crypto'
 import {resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -35,9 +35,9 @@ const lobby=(s,u)=>api(s,'/lobby',{token:u.token})
 const u=(user,extra={})=>({token:user.token,...extra})
 const admin=(user,extra={})=>u(user,{operator:true,...extra})
 const sleep=ms=>new Promise(r=>setTimeout(r,ms))
-function watch(s,user){
+function watch(s,user,compact=false){
  const ws=new WebSocket(s.base.replace('http:','ws:')+'/ws/lobby');sockets.add(ws);let last
- ws.onopen=()=>ws.send(JSON.stringify({type:'authenticate',token:user.token}))
+ ws.onopen=()=>ws.send(JSON.stringify({type:'authenticate',token:user.token,compact}))
  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='lobby')last=m.data}
  ws.onclose=()=>sockets.delete(ws);ws.onerror=()=>{}
  return async predicate=>{const end=Date.now()+15000;while(Date.now()<end){if(last&&predicate(last))return last;await sleep(100)}throw Error('websocket assignment timeout')}
@@ -50,7 +50,7 @@ try{
  const initialRoot=await account(bootstrap,'root')
  await stop(bootstrap.p)
  env.BATTLE_OPERATIONS_ROOT_USERS=initialRoot.user.id
- A=await start();B=await start()
+ A=await start();B=await start(process.env.BATTLE_TEST_STATE_MODE==="mongo-split"?{BATTLE_MATCH_WORKER_ENABLED:"false"}:{})
  rootUser=await login(A,initialRoot)
  const manager=await account(B,'event'),analyst=await account(A,'analyst'),moderator=await account(B,'reviewer')
  const a=await account(A,'alice'),b=await account(B,'bob'),c=await account(A,'carol'),d=await account(B,'dave')
@@ -153,6 +153,22 @@ try{
  await api(B,'/operations/sessions',admin(manager,{status:403}))
  await api(B,'/operations/rooms',admin(manager,{status:403}))
  const manual=await api(A,'/rooms',u(d,{body:{name:'Private operations fixture',gameId:'custom',capacity:2,visibility:'PRIVATE'},status:201}))
+ // Verify scoped public-room pages and compact WebSocket projections from
+ // a different authority while private-room rows coexist.
+ const pubA=await api(A,'/rooms',u(a,{body:{name:'Scoped literal [.*]',gameId:'cs16',capacity:2,visibility:'PUBLIC'},status:201}))
+ const pubB=await api(B,'/rooms',u(b,{body:{name:'Scoped plain',gameId:'custom',capacity:3,visibility:'PUBLIC'},status:201}))
+ const mini=await api(B,'/lobby?compact=true',u(d))
+ assert.equal(mini.compactRooms,true);assert.equal(mini.publicRoomCount,2);assert.deepEqual(mini.rooms,[]);assert.equal(mini.activeRoom.id,manual.id)
+ await watch(B,d,true)(v=>v.compactRooms&&v.publicRoomCount===2&&v.rooms.length===0&&v.activeRoom?.id===manual.id)
+ assert.equal((await api(B,'/lobby',u(d))).rooms.length,2)
+ const page0=await api(B,'/rooms/public?limit=1',u(d)),page1=await api(A,'/rooms/public?offset=1&limit=1',u(d))
+ assert.equal(page0.total,2);assert.equal(page1.total,2);assert.deepEqual(new Set([page0.entries[0].id,page1.entries[0].id]),new Set([pubA.id,pubB.id]))
+ const filtered=await api(B,'/rooms/public?game=cs16&search='+encodeURIComponent('.*'),u(d))
+ assert.equal(filtered.total,1);assert.equal(filtered.entries[0].id,pubA.id);assert(!('networkId' in filtered.entries[0]))
+ assert.equal((await api(B,'/rooms/public?search=SCOPED&game=custom',u(d))).entries[0].id,pubB.id)
+ await api(A,'/rooms/'+pubA.id+'/leave',u(a,{method:'POST',status:204}))
+ await api(B,'/rooms/'+pubB.id+'/leave',u(b,{method:'POST',status:204}))
+ console.log('PASS: compact lobby HTTP/WS, consistent cross-node room paging, literal substring search and private-room exclusion')
  const roomRows=await api(B,'/operations/rooms',admin(rootUser))
  const row=roomRows.entries.find(r=>r.id===manual.id)
  assert(row&&row.visibility==='PRIVATE'&&!('networkId' in row)&&!('invite' in row))
@@ -173,6 +189,48 @@ try{
  const audit=await api(A,'/operations/audit?limit=100',admin(rootUser))
  for(const type of ['ROLE_GRANTED','ROLE_REVOKED','EVENT_CREATED','EVENT_STARTED','EVENT_RETRY','EVENT_DECIDED','ROOM_CLOSED','SESSION_DISCONNECTED'])assert(audit.entries.some(x=>x.action===type))
  await api(A,'/operations/audit',admin(manager,{status:403}))
+ if(process.env.BATTLE_TEST_STATE_MODE==="mongo-split"){
+  const container=process.env.BATTLE_SPLIT_FIXTURE_CONTAINER
+  assert(container&&/^battle-ex-split-[0-9]+-[0-9]+$/.test(container))
+  const fence=()=>execFileSync('docker',['exec',container,'mongosh','--quiet','--norc','battle_ex_isolated_test','--eval',
+   'print(String(db.authority_meta.findOne({_id:"battle-authority-v2"}).version))'],{encoding:'utf8',timeout:10000}).trim()
+  const readBefore=(await api(B,'/operations/overview',admin(rootUser))).storage,version=fence()
+  const requests=[
+    ['/community/teams?offset=0&limit=1',u(a),r=>assert.equal(r.entries.length,1)],
+    ['/community/teams/mine',u(b),r=>assert.equal(r.team.id,won)],
+    ['/community/teams/'+won,u(c),r=>assert.equal(r.team.id,won)],
+    ['/community/events?limit=1',u(a),r=>assert.equal(r.entries[0].champion,first.user.id)],
+    [path,u(d),r=>assert.equal(r.champion,first.user.id)],
+    ['/competition/matches/'+match.id,u(first),r=>assert.equal(r.match.id,match.id)],
+    ['/competition/live',u(a),r=>assert.equal(r.length,0)],
+    ['/lobby?compact=true',u(a),r=>{assert(r.compactRooms);assert.equal(r.rooms.length,0)}],
+    ['/rooms/public?limit=2',u(a),r=>assert.equal(r.total,0)],
+    ['/moderation/reports/mine?limit=1',u(a),r=>assert.equal(r.total,0)],
+    ['/moderation/warnings',u(a),r=>assert.equal(r.length,0)],
+    ['/moderation/admin/reports?status=OPEN&limit=1',admin(moderator),r=>assert.equal(r.total,0)],
+    ['/moderation/admin/suspensions?limit=1',admin(moderator),r=>assert.equal(r.total,0)],
+    ['/operations/access',admin(manager),r=>assert.deepEqual(r.roles,['EVENT_MANAGER'])],
+    ['/operations/roles',admin(rootUser),r=>assert(r.some(g=>g.role==='MODERATOR'))],
+    ['/operations/overview',admin(rootUser),r=>assert.equal(r.teams,2)],
+    ['/operations/rooms?limit=1',admin(rootUser),r=>assert.equal(r.total,0)],
+    ['/operations/sessions?limit=2',admin(rootUser),r=>{assert.equal(r.entries.length,2);assert(r.entries.every(v=>!('digest' in v)&&!('token' in v)))}],
+    ['/operations/audit?limit=2',admin(rootUser),r=>assert.equal(r.entries.length,2)]
+  ]
+  const times=[]
+  for(let i=0;i<4;i++)for(let j=0;j<requests.length;j+=4){
+   await Promise.all(requests.slice(j,j+4).map(async([endpoint,auth,check])=>{
+    const start=performance.now();const data=await api(B,endpoint,auth);check(data);times.push(performance.now()-start)
+   }))
+  }
+  const readAfter=(await api(B,'/operations/overview',admin(rootUser))).storage
+  assert.equal(fence(),version,'business reads must not advance the global write fence')
+  for(const metric of ['cacheHits','fullLoads','deltaLoads','rowCommits','changedRows'])
+   assert.equal(readAfter[metric],readBefore[metric],'scoped business reads must not restore the full domain: '+metric)
+  assert(readAfter.projectedReads-readBefore.projectedReads>=times.length)
+  times.sort((a,b)=>a-b)
+  console.log('PASS: '+times.length+' scoped reads, concurrency 4, no global writes or full-domain restores; p50 '+Math.round(times[Math.floor(times.length*.5)])+' ms p95 '+Math.round(times[Math.floor(times.length*.95)])+' ms')
+ }
+
  await stop(A.p,'SIGKILL');assert.equal((await api(B,path,u(d))).champion,first.user.id)
  A=await start()
  assert.equal((await api(A,path,u(d))).champion,first.user.id)

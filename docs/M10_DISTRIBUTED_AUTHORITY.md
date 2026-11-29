@@ -95,7 +95,7 @@ domain snapshot and serialize through a small global commit fence.
 This is a transactional entity-store and partial scoped-write baseline,
 not a fully independently partitioned authority. Full-room scans for
 general decisions and in-process historical state reconstruction still
-have CPU/heap cost. Public lobby room listing is not paginated. Further
+have CPU/heap cost. The original full public lobby list was not paginated. The later [scoped business follow-up](M10_SCOPED_BUSINESS_READS.md) adds opt-in compact snapshots and indexed room pages while retaining legacy full-list compatibility. Further
 domain-specific repositories, scoped invariant transactions and targeted
 event fan-out are required before claiming large-scale horizontal write
 capacity. The old single-document 16 MiB ceiling no longer bounds all

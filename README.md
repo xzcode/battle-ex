@@ -2,7 +2,7 @@
 
 A self-hostable PC game LAN multiplayer and competitive platform. Shared networking engine: [Network Core EX](https://github.com/xzcode/network-core-ex).
 
-**Status: M10 split MongoDB entity storage, scoped room writes, partitioned matchmaking workers and relay capacity baseline; production-scale and actual commercial-game acceptance remain open. No stable release yet.**
+**Status: M10 split MongoDB authority, scoped business/network queries, compact paginated lobby, partitioned matchmaking workers and relay capacity baseline; production-scale and actual commercial-game acceptance remain open. No stable release yet.**
 
 Spring Boot WebFlux / Reactor Netty / Java 21 accounts and lobby, optional reactive MongoDB account persistence,
 Vue 3 desktop UI and a Go agent/relay integrating the pinned Network Core EX
@@ -22,6 +22,8 @@ The [MongoDB storage contract](docs/M10_STORAGE_CONTRACT.md) prohibits `_class` 
 The [M10 distributed authority](docs/M10_DISTRIBUTED_AUTHORITY.md) introduces optional replica-set entity storage, explicit offline migration, indexed reads, scoped room-local writes, change-stream lobby notifications, partitioned workers and opt-in expanded pool/relay reservations. Cross-entity transactions still use a small shared commit fence.
 
 The [M10 scoped network follow-up](docs/M10_SCOPED_NETWORK.md) adds schema-3 offline upgrade, independent relay heartbeat/authorization/history, stable signed-snapshot refresh and targeted lobby notifications. Cross-entity decisions remain globally fenced.
+
+The [M10 scoped business-read follow-up](docs/M10_SCOPED_BUSINESS_READS.md) adds 17 independent business read projections and an opt-in compact lobby with server-side public-room pagination. Storage schema 3 and legacy client behavior are retained.
 
 ## Product scope
 

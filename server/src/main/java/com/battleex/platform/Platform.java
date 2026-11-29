@@ -25,7 +25,7 @@ public final class Platform {
     public record User(UUID id, String username) {}
     public record Login(String token, Instant expiresAt, User user) {}
     public record Lobby(User user, long revision, int signedInUsers, List<RoomDirectory.RoomSummary> rooms,
-                        RoomDirectory.RoomView activeRoom, Map<UUID,String> memberNames, Competition.View competition,boolean moderationConfigured,boolean operationsConfigured) {}
+                        RoomDirectory.RoomView activeRoom, Map<UUID,String> memberNames, Competition.View competition,boolean moderationConfigured,boolean operationsConfigured,boolean compactRooms,int publicRoomCount) {}
     public record Session(User user, Instant expiresAt, String digest) {}
     public static final class Unauthorized extends RuntimeException {
         public Unauthorized() { super("authentication required or invalid credentials"); }
@@ -173,7 +173,8 @@ public final class Platform {
         return rooms.byNetwork(network);
     }
 
-    public synchronized Lobby lobby(String token) {
+    public synchronized Lobby lobby(String token){return lobby(token,false);}
+    public synchronized Lobby lobby(String token,boolean compact) {
         var s = require(token);
         var room = rooms.activeRoom(s.user().id());
         var names = new LinkedHashMap<UUID,String>();
@@ -181,7 +182,10 @@ public final class Platform {
             var memberSession = byUser.get(member.userId());
             if (memberSession != null) names.put(member.userId(), memberSession.user().username());
         }
-        return new Lobby(s.user(), revision, byUser.size(), rooms.listPublic(), room, Map.copyOf(names),competition.view(s.user().id()),moderation.configured(),operations.configured());
+        return new Lobby(s.user(), revision, byUser.size(), compact?List.of():rooms.listPublic(), room, Map.copyOf(names),competition.view(s.user().id()),moderation.configured(),operations.configured(),compact,rooms.publicCount());
+    }
+    public synchronized RoomDirectory.PublicPage publicRooms(String token,RoomDirectory.PublicQuery query){
+        require(token);return rooms.pagePublic(revision,query);
     }
     public synchronized RoomDirectory.RoomView create(String token, String name, String gameId,
                 int capacity, RoomDirectory.Visibility visibility) {
@@ -397,6 +401,10 @@ public final class Platform {
     public synchronized void removeTeamMember(String token,UUID id,UUID user){teams.remove(require(token).user().id(),id,user);revision++;}
     public synchronized void disbandTeam(String token,UUID id){teams.disband(require(token).user().id(),id);revision++;}
 
+    // Only immutable configuration is consulted here. Scoped projections
+    // supply the session and role rows from their own Mongo snapshot.
+    void checkOperatorCredential(String key){moderation.authorize(key);}
+    Operations.Access projectedOperatorAccess(UUID user,Collection<Operations.Role> roles){return operations.projectedAccess(user,roles);}
     private User operator(String token,String key){
         User actor=require(token).user();moderation.authorize(key);return actor;
     }
@@ -444,7 +452,7 @@ public final class Platform {
         operations.requireRoot(operator(token,key).id());
         return Teams.page(rooms.exportState().stream().map(stored->stored.view())
                 .map(r->new Operations.RoomRow(r.id(),r.name(),r.gameId(),r.visibility().name(),r.state().name(),r.host(),r.members().size(),r.capacity()))
-                .sorted(Comparator.comparing(Operations.RoomRow::id)).toList(),offset,limit);
+                .sorted(Comparator.comparing(r->r.id().toString())).toList(),offset,limit);
     }
     public synchronized void closeRoom(String token,String key,UUID id,String reason){
         var actor=operator(token,key);operations.requireRoot(actor.id());Operations.validateReason(reason);

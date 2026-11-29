@@ -15,7 +15,7 @@ public final class MatchArchiveApi {
     public record Share(Boolean share) {}
     @GetMapping("/matches/{id}")
     Mono<MatchArchive.Detail> detail(@RequestHeader(value="Authorization",required=false)String auth,@PathVariable UUID id){
-        return work.state(()->platform.matchDetail(Api.bearer(auth),id));
+        return work.matchDetail(platform,Api.bearer(auth),id);
     }
     @PostMapping("/matches/{id}/replays")
     Mono<MatchArchive.Replay> add(@RequestHeader(value="Authorization",required=false)String auth,@PathVariable UUID id,@RequestBody MatchArchive.ReplayInput input){
@@ -31,6 +31,6 @@ public final class MatchArchiveApi {
     }
     @GetMapping("/live")
     Mono<List<MatchArchive.Live>> live(@RequestHeader(value="Authorization",required=false)String auth){
-        return work.state(()->platform.liveMatches(Api.bearer(auth)));
+        return work.liveMatches(platform,Api.bearer(auth));
     }
 }

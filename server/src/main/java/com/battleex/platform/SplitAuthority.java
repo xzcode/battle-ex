@@ -55,6 +55,7 @@ final class SplitAuthority implements AutoCloseable {
     private final NetworkAuthority network;
     private final ObjectMapper json;
     private final SplitSchema schema;
+    final SplitReadModels reads;
     private final String fingerprint;
     private final boolean migrate;
     private final AtomicReference<Cached> cache=new AtomicReference<>();
@@ -71,8 +72,9 @@ final class SplitAuthority implements AutoCloseable {
     SplitAuthority(MongoClient client,MongoDatabase db,Platform platform,NetworkAuthority network,ObjectMapper json,String fingerprint,boolean migrate){
         this.client=client;this.db=db.withReadPreference(ReadPreference.primary()).withWriteConcern(WriteConcern.MAJORITY);this.platform=platform;this.network=network;this.json=json;
         this.schema=new SplitSchema(json);this.fingerprint=fingerprint;this.migrate=migrate;
+        this.reads=new SplitReadModels(this,platform);
     }
-    private MongoCollection<Document> col(String name){return db.getCollection(name).withReadPreference(ReadPreference.primary()).withWriteConcern(WriteConcern.MAJORITY);}
+    MongoCollection<Document> col(String name){return db.getCollection(name).withReadPreference(ReadPreference.primary()).withWriteConcern(WriteConcern.MAJORITY);}
     private static Mono<Void> done(Publisher<?> p){return Mono.from(p).then();}
     private static boolean transientFailure(Throwable e){
         return e instanceof Conflict||e instanceof MongoException m&&!unknownCommit(e)&&m.hasErrorLabel(MongoException.TRANSIENT_TRANSACTION_ERROR_LABEL);
@@ -110,6 +112,8 @@ final class SplitAuthority implements AutoCloseable {
 
             Map.entry("rooms",Indexes.ascending("data.view.members.userId")),
             Map.entry("rooms",Indexes.ascending("data.view.visibility")),
+            Map.entry("rooms",Indexes.ascending("data.view.visibility","_id")),
+            Map.entry("rooms",Indexes.ascending("data.view.visibility","data.view.gameId","_id")),
             Map.entry("sessions",Indexes.ascending("expiresEpoch")),
 
             Map.entry("suspensions",Indexes.ascending("data.target.id","data.revokedAt","data.until")),
@@ -120,7 +124,20 @@ final class SplitAuthority implements AutoCloseable {
             Map.entry("tournament_entries",Indexes.ascending("parent","ordinal")),
             Map.entry("tournament_matches",Indexes.ascending("parent","ordinal")),
             Map.entry("audit_logs",Indexes.descending("ordinal")),
-            Map.entry("relay_metrics",Indexes.ascending("node","minute"))
+            Map.entry("relay_metrics",Indexes.ascending("node","minute")),
+            Map.entry("replays",Indexes.compoundIndex(Indexes.ascending("data.matchId","data.createdAt","_id"))),
+            Map.entry("match_consents",Indexes.ascending("data.matchId","data.userId")),
+            Map.entry("matches",Indexes.ascending("data.state","data.startedAt")),
+            Map.entry("reports",Indexes.compoundIndex(Indexes.ascending("data.reporter.id"),Indexes.descending("data.createdAt"),Indexes.ascending("_id"))),
+            Map.entry("reports",Indexes.compoundIndex(Indexes.ascending("data.target.id","data.status"),Indexes.descending("data.reviewedAt"),Indexes.ascending("_id"))),
+            Map.entry("reports",Indexes.compoundIndex(Indexes.ascending("data.status"),Indexes.descending("data.createdAt"),Indexes.ascending("_id"))),
+            Map.entry("reports",Indexes.compoundIndex(Indexes.descending("data.createdAt"),Indexes.ascending("_id"))),
+            Map.entry("suspensions",Indexes.compoundIndex(Indexes.descending("data.createdAt"),Indexes.ascending("_id"))),
+            Map.entry("operator_roles",Indexes.ascending("data.user.id")),
+            Map.entry("team_members",Indexes.ascending("data.user.id")),
+            Map.entry("team_applications",Indexes.ascending("data.teamId","data.at","data.user.id")),
+            Map.entry("tournaments",Indexes.compoundIndex(Indexes.descending("data.createdAt"),Indexes.ascending("_id"))),
+            Map.entry("sessions",Indexes.ascending("data.user.username","_id"))
         )).concatMap(e->done(col(e.getKey()).createIndex(e.getValue()))).then().block(Duration.ofSeconds(60));
         Flux.fromIterable(List.of(
             Map.entry("sessions",Indexes.ascending("data.digest")),
@@ -328,7 +345,7 @@ final class SplitAuthority implements AutoCloseable {
     }
     // Indexed, read-only projections do not reconstruct the domain snapshot
     // or acquire the JVM's Platform lock. All reads share one Mongo snapshot.
-    private <T> T value(Document row,Class<T> type){return json.convertValue(row.get("data"),type);}
+    <T> T value(Document row,Class<T> type){return json.convertValue(row.get("data"),type);}
     private Mono<Platform.Session> session(ClientSession s,String token){
         if(token==null||!token.matches("[A-Za-z0-9_-]{43}"))return Mono.error(new Platform.Unauthorized());
         String digest;
@@ -343,7 +360,7 @@ final class SplitAuthority implements AutoCloseable {
                             .hasElement().flatMap(banned->banned?Mono.error(new Platform.Unauthorized()):Mono.just(user));
                 });
     }
-    private <T> Mono<T> projection(String token,java.util.function.BiFunction<ClientSession,Platform.Session,Mono<T>> fn){
+    <T> Mono<T> projection(String token,java.util.function.BiFunction<ClientSession,Platform.Session,Mono<T>> fn){
         return retries(transaction(s->Mono.from(col(META).find(s,eq("_id",ID)).first())
                 .switchIfEmpty(Mono.error(new ClusterAuthority.Unavailable()))
                 .flatMap(m->{validate(m);return session(s,token).flatMap(u->fn.apply(s,u));})))
@@ -515,19 +532,37 @@ final class SplitAuthority implements AutoCloseable {
                     .map(d->value(d,Competition.Match.class)).collectList().map(rows->new Competition.History(offset,Math.toIntExact(total),rows)));
         });
     }
-    private static void page(int offset,int limit){
+    static void page(int offset,int limit){
         if(offset<0||limit<1||limit>200)throw new IllegalArgumentException("invalid pagination (limit 1–200)");
     }
-    Mono<Platform.Lobby> lobby(String token){
+    private record PublicSummary(List<RoomDirectory.RoomSummary> entries,int total){}
+    private RoomDirectory.RoomSummary roomSummary(Document row){
+        var v=value(row,RoomDirectory.StoredRoom.class).view();
+        return new RoomDirectory.RoomSummary(v.id(),v.name(),v.gameId(),v.capacity(),v.members().size(),v.state());
+    }
+    private Mono<PublicSummary> publicSummary(ClientSession s,boolean compact){
+        Bson filter=eq("data.view.visibility","PUBLIC");
+        if(compact)return Mono.from(col("rooms").countDocuments(s,filter)).map(n->new PublicSummary(List.of(),Math.toIntExact(n)));
+        return Flux.from(col("rooms").find(s,filter).sort(Indexes.ascending("_id"))).map(this::roomSummary)
+                .collectList().map(rows->new PublicSummary(rows,rows.size()));
+    }
+    Mono<RoomDirectory.PublicPage> publicRooms(String token,RoomDirectory.PublicQuery query){
+        List<Bson> clauses=new ArrayList<>();
+        clauses.add(eq("data.view.visibility","PUBLIC"));
+        if(!query.game().isEmpty())clauses.add(eq("data.view.gameId",query.game()));
+        if(!query.search().isEmpty())clauses.add(or(regex("data.view.name",query.pattern()),regex("data.view.gameId",query.pattern())));
+        Bson filter=and(clauses);
+        return projection(token,(s,u)->metadata(s).flatMap(m->Mono.from(col("rooms").countDocuments(s,filter))
+            .flatMap(total->Flux.from(col("rooms").find(s,filter).sort(Indexes.ascending("_id")).skip(query.offset()).limit(query.limit()))
+                .map(this::roomSummary).collectList().map(rows->new RoomDirectory.PublicPage(number(m,"revision"),query.offset(),Math.toIntExact(total),rows)))));
+    }
+    Mono<Platform.Lobby> lobby(String token,boolean compact){
         return projection(token,(s,user)->{
             String id=user.user().id().toString();
             return Mono.from(col(META).find(s,eq("_id",ID)).first()).flatMap(m->
                 Mono.from(col("rooms").find(s,eq("data.view.members.userId",id)).first())
                 .map(d->Optional.of(value(d,RoomDirectory.StoredRoom.class).view())).defaultIfEmpty(Optional.empty())
-                .flatMap(room->Flux.from(col("rooms").find(s,eq("data.view.visibility","PUBLIC")).sort(Indexes.ascending("_id")))
-                    .map(d->value(d,RoomDirectory.StoredRoom.class).view())
-                    .map(v->new RoomDirectory.RoomSummary(v.id(),v.name(),v.gameId(),v.capacity(),v.members().size(),v.state()))
-                    .collectList().flatMap(publicRooms->
+                .flatMap(room->publicSummary(s,compact).flatMap(publicRooms->
                         Mono.from(col("sessions").countDocuments(s,gt("expiresEpoch",Instant.now().toEpochMilli())))
                         .flatMap(count->{
                             List<String> ids=room.map(r->r.members().stream().map(v->v.userId().toString()).toList()).orElse(List.of());
@@ -539,9 +574,9 @@ final class SplitAuthority implements AutoCloseable {
                                         .map(d->value(d,Competition.Match.class)).collectList().map(matches->{
                                             Competition.Match active=matches.stream().filter(v->v.state()==Competition.State.WAITING||v.state()==Competition.State.RUNNING).findFirst().orElse(null);
                                             Competition.Match pending=matches.stream().filter(v->v.state()==Competition.State.AWAITING_RESULT).findFirst().orElse(null);
-                                            return new Platform.Lobby(user.user(),number(m,"revision"),Math.toIntExact(count),publicRooms,room.orElse(null),Map.copyOf(names),
+                                            return new Platform.Lobby(user.user(),number(m,"revision"),Math.toIntExact(count),publicRooms.entries(),room.orElse(null),Map.copyOf(names),
                                                     new Competition.View(ticket.orElse(null),active,pending,platform.rankedGames()),
-                                                    platform.moderationConfigured(),platform.operationsConfigured());
+                                                    platform.moderationConfigured(),platform.operationsConfigured(),compact,publicRooms.total());
                                         })));
                         }))));
         });

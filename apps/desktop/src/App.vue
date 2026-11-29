@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
-import {ApiError,lobbySocket,request,serverOrigin,type Lobby,type Login,type Room,type Visibility,type GameBuild} from './api'
+import {ApiError,lobbySocket,request,serverOrigin,type Lobby,type Login,type Room,type Visibility,type GameBuild,type PublicRoomPage} from './api'
 import {messages,type Language,type Message} from './i18n'
 import RelayMonitor from './RelayMonitor.vue'
 import GameLibrary from './GameLibrary.vue'
@@ -94,11 +94,56 @@ if(nativeAvailable)netPoll=setInterval(async()=>{
 },1000)
 const myReady=computed(()=>room.value?.members.find(x=>x.userId===me.value)?.ready||false)
 const canStart=computed(()=>!!room.value&&room.value.members.length>=2&&room.value.members.every(x=>x.ready))
-const filtered=computed(()=> (lobby.value?.rooms||[]).filter(x=>
+// A compact snapshot keeps the session/room live without shipping every
+// public room. Older servers can still return their historical full list.
+const publicPage=ref<PublicRoomPage|null>(null),roomOffset=ref(0),roomPageSize=50
+const roomListBusy=ref(false),roomListError=ref('')
+const compactRooms=computed(()=>lobby.value?.compactRooms===true)
+const filtered=computed(()=>compactRooms.value?publicPage.value?.entries??[]:(lobby.value?.rooms||[]).filter(x=>
  (filter.value==='all'||x.gameId===filter.value)&&(!search.value||[x.name,gameName(x.gameId)].some(s=>s.toLowerCase().includes(search.value.toLowerCase())))))
+let roomListGeneration=0,roomListDirty=true,roomListDue=0
+function invalidateRoomList(resetPage=false){
+ ++roomListGeneration;roomListBusy.value=false;roomListDirty=true;roomListDue=Date.now()+180;roomListError.value=''
+ if(resetPage){roomOffset.value=0;publicPage.value=null}
+}
+async function refreshRoomList(force=false){
+ if(!token.value||!compactRooms.value||view.value!=='lobby'||roomListBusy.value)return
+ if(!force&&(!roomListDirty||Date.now()<roomListDue))return
+ const generation=++roomListGeneration,current=token.value,requestOffset=roomOffset.value
+ const q=new URLSearchParams({game:filter.value==='all'?'':filter.value,search:search.value.trim(),offset:String(requestOffset),limit:String(roomPageSize)})
+ roomListBusy.value=true;roomListDirty=false;roomListError.value=''
+ try{
+  const result=await api<PublicRoomPage>('/rooms/public?'+q.toString())
+  if(generation!==roomListGeneration||current!==token.value)return
+  if(requestOffset>0&&requestOffset>=result.total){
+   roomOffset.value=Math.max(0,Math.floor(Math.max(0,result.total-1)/roomPageSize)*roomPageSize)
+   publicPage.value=null;roomListDirty=true;roomListDue=0
+  }else{
+   publicPage.value=result
+   if(result.revision<(lobby.value?.revision??0)){roomListDirty=true;roomListDue=Date.now()+500}
+  }
+ }catch(e){
+  if(generation===roomListGeneration&&current===token.value){roomListError.value=e instanceof Error?e.message:String(e);roomListDirty=true;roomListDue=Date.now()+2500}
+ }finally{
+  if(generation===roomListGeneration)roomListBusy.value=false
+ }
+}
+watch(()=>[token.value,filter.value,search.value,compactRooms.value],()=>invalidateRoomList(true))
+watch(view,()=>{if(view.value==='lobby'){roomListDirty=true;roomListDue=0}})
+watch(()=>lobby.value?.revision,()=>{if(!roomListDirty){roomListDirty=true;roomListDue=Date.now()+350}})
+function turnRoomPage(step:number){
+ roomOffset.value=Math.max(0,roomOffset.value+step*roomPageSize)
+ invalidateRoomList();publicPage.value=null;roomListDue=0;void refreshRoomList(true)
+}
+let roomListLastPeriodic=0
+const roomListTimer=setInterval(()=>{
+ if(Date.now()-roomListLastPeriodic>=5000){roomListLastPeriodic=Date.now();roomListDirty=true}
+ void refreshRoomList()
+},500)
+
 watch(()=>[room.value?.id,room.value?.host,room.value?.membershipRevision],()=>{invitation.value='';copied.value=false})
 function reset(message=''){
- view.value='lobby';token.value='';lobby.value=null;connected.value=false;modal.value=null;invitation.value='';joinCode.value='';password.value='';register.value=false
+ invalidateRoomList(true);view.value='lobby';token.value='';lobby.value=null;connected.value=false;modal.value=null;invitation.value='';joinCode.value='';password.value='';register.value=false
  if(timer){clearTimeout(timer);timer=null}
  const old=ws;ws=null;old?.close();error.value=message
 }
@@ -123,8 +168,8 @@ function applyLobby(next:Lobby){
 async function refresh(){
  if(!token.value)return
  const current=token.value
- const next=await api<Lobby>('/lobby')
- if(token.value===current)applyLobby(next)
+ const next=await api<Lobby>('/lobby?compact=true')
+ if(token.value===current){applyLobby(next);await refreshRoomList(true)}
 }
 function connect(){
  const current=token.value;if(!current)return
@@ -181,7 +226,7 @@ async function joinRoom(id:string,invite?:string){await perform(async()=>{await 
 async function action(name:string,body?:unknown){if(!room.value)return;const id=room.value.id;await perform(async()=>{await api('/rooms/'+id+'/'+name,'POST',body);await refresh()})}
 async function reveal(rotate=false){if(!room.value)return;await perform(async()=>{const v=await api<{invite:string}>('/rooms/'+room.value!.id+'/invitation',rotate?'POST':'GET');invitation.value=v.invite;copied.value=false})}
 async function copyInvite(){if(!room.value||!invitation.value)return;try{await navigator.clipboard.writeText(room.value.id+'\n'+invitation.value);copied.value=true}catch(e){showError(e)}}
-onBeforeUnmount(()=>{if(netPoll)clearInterval(netPoll);reset();networkReconcile()})
+onBeforeUnmount(()=>{clearInterval(roomListTimer);if(netPoll)clearInterval(netPoll);reset();networkReconcile()})
 </script>
 
 <template>
@@ -235,15 +280,22 @@ onBeforeUnmount(()=>{if(netPoll)clearInterval(netPoll);reset();networkReconcile(
    <OperationsCenter v-else-if="view==='operations'" :origin="origin" :token="token" :language="language" :configured="!!lobby.operationsConfigured"/>
    <div v-else class="workspace-body">
     <div class="main-panel">
-     <div class="headline"><div><div class="eyebrow">BATTLE EX / LOBBY</div><h1>{{t('rooms')}}</h1><p class="muted">{{lobby.rooms.length}} {{t('roomCount')}} · {{lobby.signedInUsers}} {{t('signedIn')}}</p></div><button class="primary" :disabled="!!room||busy||queued" @click="openCreate">＋ {{t('create')}}</button></div>
-     <div class="toolbar"><input v-model="search" class="search" type="search" :placeholder="t('search')"><button class="secondary" :disabled="busy" @click="perform(refresh)">↻ {{t('refresh')}}</button><button class="secondary" :disabled="!!room||busy||queued" @click="openJoin">{{t('privateJoin')}}</button></div>
+     <div class="headline"><div><div class="eyebrow">BATTLE EX / LOBBY</div><h1>{{t('rooms')}}</h1><p class="muted">{{lobby.publicRoomCount??lobby.rooms.length}} {{t('roomCount')}} · {{lobby.signedInUsers}} {{t('signedIn')}}</p></div><button class="primary" :disabled="!!room||busy||queued" @click="openCreate">＋ {{t('create')}}</button></div>
+     <div class="toolbar"><input v-model="search" class="search" type="search" :maxlength="128" :placeholder="compactRooms?(language==='zh'?'搜索房间名或游戏 ID':'Search room name or game ID'):t('search')"><button class="secondary" :disabled="busy" @click="perform(refresh)">↻ {{t('refresh')}}</button><button class="secondary" :disabled="!!room||busy||queued" @click="openJoin">{{t('privateJoin')}}</button></div>
      <div v-if="queued" class="game-note">{{language==='zh'?'正在匹配，请取消匹配后再创建或加入其他房间。':'Matchmaking is active. Cancel the queue before creating or joining another room.'}} <button class="link" @click="view='competition'">{{language==='zh'?'查看匹配':'View queue'}}</button></div>
      <div v-if="error" class="error banner" role="alert">{{error}}</div>
+     <div v-if="roomListError&&compactRooms" class="error banner" role="alert">{{roomListError}}</div>
      <div class="room-list">
       <table><thead><tr><th>{{t('room')}}</th><th>{{t('game')}}</th><th>{{t('players')}}</th><th>{{t('status')}}</th><th></th></tr></thead><tbody>
        <tr v-for="r in filtered" :key="r.id"><td><strong>{{r.name}}</strong></td><td>{{gameName(r.gameId)}}</td><td class="numbers">{{r.occupancy}} / {{r.capacity}}</td><td><span class="state" :class="r.state==='IN_GAME'?'playing':'waiting'">{{r.state==='IN_GAME'?t('playing'):t('waiting')}}</span></td><td><button class="secondary small-button" :disabled="busy||!!room||queued||r.state==='IN_GAME'||r.occupancy>=r.capacity" @click="joinRoom(r.id)">{{t('join')}}</button></td></tr>
       </tbody></table>
-      <div v-if="!filtered.length" class="empty"><div class="empty-icon">▦</div><h3>{{t('noRooms')}}</h3><p>{{t('noRoomsBody')}}</p></div>
+      <div v-if="!filtered.length&&!roomListBusy" class="empty"><div class="empty-icon">▦</div><h3>{{t('noRooms')}}</h3><p>{{t('noRoomsBody')}}</p></div>
+      <div v-if="compactRooms" class="competition-pagination room-pagination">
+       <span class="muted" v-if="roomListBusy">{{language==='zh'?'加载中…':'Loading…'}}</span>
+       <span class="muted" v-else>{{publicPage?.total?roomOffset+1:0}}–{{Math.min(roomOffset+roomPageSize,publicPage?.total??0)}} / {{publicPage?.total??0}}</span>
+       <button class="secondary small-button" :disabled="roomListBusy||roomOffset===0" @click="turnRoomPage(-1)">{{language==='zh'?'上一页':'Previous page'}}</button>
+       <button class="secondary small-button" :disabled="roomListBusy||roomOffset+roomPageSize>=(publicPage?.total??0)" @click="turnRoomPage(1)">{{language==='zh'?'下一页':'Next page'}}</button>
+      </div>
      </div>
     </div>
     <aside class="room-panel">

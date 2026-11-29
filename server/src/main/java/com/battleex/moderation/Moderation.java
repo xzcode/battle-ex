@@ -95,7 +95,7 @@ public final class Moderation {
     }
     public List<Warning> warnings(UUID actor){
         return reports.values().stream().filter(r->r.status()==Status.WARNED&&r.target().id().equals(actor))
-                .map(r->new Warning(r.id(),r.matchId(),r.resolution(),r.reviewedAt())).sorted(Comparator.comparingLong(Warning::at).reversed().thenComparing(Warning::id)).toList();
+                .map(r->new Warning(r.id(),r.matchId(),r.resolution(),r.reviewedAt())).sorted(Comparator.comparingLong(Warning::at).reversed().thenComparing(w->w.id().toString())).toList();
     }
     private static <T> Page<T> page(List<T> rows,int offset,int limit){
         if(offset<0||limit<1||limit>200)throw new IllegalArgumentException("invalid pagination (limit 1–200)");
@@ -103,10 +103,10 @@ public final class Moderation {
         return new Page<>(offset,rows.size(),List.copyOf(rows.subList(from,to)));
     }
     public Page<Report> own(UUID user,int offset,int limit){return page(reportRows().stream().filter(r->r.reporter().id().equals(user)).toList(),offset,limit);}
-    private List<Report> reportRows(){return reports.values().stream().sorted(Comparator.comparingLong(Report::createdAt).reversed().thenComparing(Report::id)).toList();}
+    private List<Report> reportRows(){return reports.values().stream().sorted(Comparator.comparingLong(Report::createdAt).reversed().thenComparing(r->r.id().toString())).toList();}
     public Page<Report> reports(Status status,int offset,int limit){return page(reportRows().stream().filter(r->status==null||r.status()==status).toList(),offset,limit);}
     public Page<Suspension> suspensions(int offset,int limit){
-        return page(suspensions.values().stream().sorted(Comparator.comparingLong(Suspension::createdAt).reversed().thenComparing(Suspension::id)).toList(),offset,limit);
+        return page(suspensions.values().stream().sorted(Comparator.comparingLong(Suspension::createdAt).reversed().thenComparing(s->s.id().toString())).toList(),offset,limit);
     }
     public long pendingCount(){return reports.values().stream().filter(r->r.status()==Status.OPEN).count();}
     public long activeCount(long now){return suspensions.values().stream().filter(s->s.active(now)).count();}

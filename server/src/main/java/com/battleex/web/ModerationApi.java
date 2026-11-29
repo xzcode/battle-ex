@@ -18,14 +18,14 @@ public final class ModerationApi {
     }
     @GetMapping("/reports/mine")
     Mono<Moderation.Page<Moderation.Report>> mine(@RequestHeader(value="Authorization",required=false)String auth,@RequestParam(defaultValue="0")int offset,@RequestParam(defaultValue="50")int limit){
-        return work.state(()->platform.ownReports(Api.bearer(auth),offset,limit));
+        return work.ownReports(platform,Api.bearer(auth),offset,limit);
     }
     @GetMapping("/warnings")
-    Mono<List<Moderation.Warning>> warnings(@RequestHeader(value="Authorization",required=false)String auth){return work.state(()->platform.warnings(Api.bearer(auth)));}
+    Mono<List<Moderation.Warning>> warnings(@RequestHeader(value="Authorization",required=false)String auth){return work.warnings(platform,Api.bearer(auth));}
     @GetMapping("/admin/reports")
     Mono<Moderation.Page<Moderation.Report>> reports(@RequestHeader(value="Authorization",required=false)String auth,@RequestHeader(value="X-Battle-Moderator",required=false)String key,
             @RequestParam(required=false)Moderation.Status status,@RequestParam(defaultValue="0")int offset,@RequestParam(defaultValue="50")int limit){
-        return work.state(()->platform.reviewReports(Api.bearer(auth),key,status,offset,limit));
+        return work.reviewReports(platform,Api.bearer(auth),key,status,offset,limit);
     }
     @PostMapping("/admin/reports/{id}/review")
     Mono<Moderation.Report> review(@RequestHeader(value="Authorization",required=false)String auth,@RequestHeader(value="X-Battle-Moderator",required=false)String key,
@@ -35,7 +35,7 @@ public final class ModerationApi {
     @GetMapping("/admin/suspensions")
     Mono<Moderation.Page<Moderation.Suspension>> suspensions(@RequestHeader(value="Authorization",required=false)String auth,@RequestHeader(value="X-Battle-Moderator",required=false)String key,
             @RequestParam(defaultValue="0")int offset,@RequestParam(defaultValue="50")int limit){
-        return work.state(()->platform.suspensions(Api.bearer(auth),key,offset,limit));
+        return work.suspensions(platform,Api.bearer(auth),key,offset,limit);
     }
     @PostMapping("/admin/suspensions/{id}/revoke")
     Mono<Moderation.Suspension> revoke(@RequestHeader(value="Authorization",required=false)String auth,@RequestHeader(value="X-Battle-Moderator",required=false)String key,

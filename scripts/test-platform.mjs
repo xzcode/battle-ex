@@ -48,12 +48,12 @@ async function request(path,{method='GET',token,body,status=200,headers={}}={}) 
   if(status===204)return
   return response.json()
 }
-function wsSubscribe(token) {
+function wsSubscribe(token,compact=false) {
   const ws=new WebSocket(base.replace('http:','ws:')+'/ws/lobby')
   sockets.add(ws)
   const snapshots=[]
   let closed=false
-  ws.addEventListener('open',()=>ws.send(JSON.stringify({type:'authenticate',token})))
+  ws.addEventListener('open',()=>ws.send(JSON.stringify({type:'authenticate',token,compact})))
   ws.addEventListener('message',e=>{
     const v=JSON.parse(e.data); assert.equal(v.type,'lobby');snapshots.push(v.data)
   })
@@ -129,6 +129,25 @@ try {
   await request('/lobby',{token:b.token,status:401})
   const pub=await request('/rooms',{method:'POST',token:relogin.token,body:{name:'Public test',gameId:'custom',capacity:8,visibility:'PUBLIC'},status:201})
   assert.equal((await request('/lobby',{token:relogin.token})).rooms[0].id,pub.id)
+  const p2=await request('/login',{method:'POST',body:{username:aliceName,password}})
+  const p3=await request('/login',{method:'POST',body:{username:'outsider_'+suffix,password}})
+  const extra=await request('/rooms',{method:'POST',token:p2.token,body:{name:'Literal [.*]',gameId:'cs16',capacity:2,visibility:'PUBLIC'},status:201})
+  await request('/rooms',{method:'POST',token:p3.token,body:{name:'Literal [.*] private',gameId:'cs16',capacity:2,visibility:'PRIVATE'},status:201})
+  const compact=await request('/lobby?compact=true',{token:relogin.token})
+  assert.equal(compact.compactRooms,true);assert.equal(compact.publicRoomCount,2);assert.deepEqual(compact.rooms,[]);assert.equal(compact.activeRoom.id,pub.id)
+  assert.equal((await request('/lobby',{token:relogin.token})).rooms.length,2)
+  const compactWs=wsSubscribe(relogin.token,true)
+  await compactWs.wait(s=>s.compactRooms&&s.publicRoomCount===2&&s.rooms.length===0&&s.activeRoom?.id===pub.id)
+  const page1=await request('/rooms/public?limit=1',{token:relogin.token}),page2=await request('/rooms/public?offset=1&limit=1',{token:relogin.token})
+  assert.equal(page1.total,2);assert.equal(page2.total,2)
+  assert.deepEqual(new Set([page1.entries[0].id,page2.entries[0].id]),new Set([pub.id,extra.id]))
+  const searched=await request('/rooms/public?game=cs16&search='+encodeURIComponent('.*'),{token:relogin.token})
+  assert.equal(searched.total,1);assert.equal(searched.entries[0].id,extra.id)
+  assert.equal((await request('/rooms/public?game=custom&search='+encodeURIComponent('.*'),{token:relogin.token})).total,0)
+  await request('/rooms/public',{status:401})
+  await request('/rooms/public?limit=201',{token:relogin.token,status:400})
+  await request('/rooms/public?offset=-1',{token:relogin.token,status:400})
+  console.log('PASS: opt-in compact HTTP/WebSocket lobby, legacy response, literal search, game filtering, pagination and private-room exclusion')
   const badOrigin=await fetch(base+'/api/v1/lobby',{headers:{Origin:'https://invalid.example',Authorization:'Bearer '+relogin.token}})
   assert.equal(badOrigin.headers.get('access-control-allow-origin'),null)
   console.log('PASS: real HTTP authentication, private/public rooms, readiness, host authorization/transfer, invitation rotation, WebSocket updates and revocation')

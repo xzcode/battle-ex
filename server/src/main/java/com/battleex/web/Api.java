@@ -37,8 +37,15 @@ public final class Api {
         return work.stateRun(() -> platform.logout(bearer(auth)));
     }
     @GetMapping("/lobby")
-    Mono<Platform.Lobby> lobby(@RequestHeader(value="Authorization", required=false) String auth) {
-        return work.lobby(platform,bearer(auth));
+    Mono<Platform.Lobby> lobby(@RequestHeader(value="Authorization", required=false) String auth,
+                               @RequestParam(defaultValue="false") boolean compact) {
+        return work.lobby(platform,bearer(auth),compact);
+    }
+    @GetMapping("/rooms/public")
+    Mono<RoomDirectory.PublicPage> publicRooms(@RequestHeader(value="Authorization",required=false) String auth,
+            @RequestParam(defaultValue="") String game,@RequestParam(defaultValue="") String search,
+            @RequestParam(defaultValue="0") int offset,@RequestParam(defaultValue="50") int limit){
+        return work.publicRooms(platform,bearer(auth),new RoomDirectory.PublicQuery(game,search,offset,limit));
     }
     @PostMapping("/rooms") @ResponseStatus(HttpStatus.CREATED)
     Mono<RoomDirectory.RoomView> create(@RequestHeader(value="Authorization", required=false) String auth,

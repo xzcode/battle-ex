@@ -122,3 +122,6 @@ WebSocket closure, room/old-lease revocation, persisted replay/report
 and suspension state after all-JVM restart, and audited re-login.
 55 persisted documents passed the no-class check. Full latest-commit
 Windows and business CI remain release gates.
+
+The subsequent scoped business-read and compact lobby work is documented in
+[M10_SCOPED_BUSINESS_READS.md](M10_SCOPED_BUSINESS_READS.md).

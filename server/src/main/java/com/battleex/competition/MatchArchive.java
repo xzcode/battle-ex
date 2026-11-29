@@ -40,7 +40,7 @@ public final class MatchArchive {
     public Detail detail(Competition.Match m,UUID actor){
         Set<UUID> approved=consents.getOrDefault(m.id(),Set.of());
         return new Detail(m,replays.values().stream().filter(r->r.matchId().equals(m.id()))
-                .sorted(Comparator.comparingLong(Replay::createdAt).thenComparing(Replay::id)).toList(),
+                .sorted(Comparator.comparingLong(Replay::createdAt).thenComparing(r->r.id().toString())).toList(),
                 approved.contains(actor),isPublic(m));
     }
     private boolean isPublic(Competition.Match m){

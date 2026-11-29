@@ -5,7 +5,8 @@ export type GameBuild={gameId:string;sha256:string;fileVersion:string|null;archi
 export type Member={userId:string;ready:boolean;gameBuild?:GameBuild|null}
 export type RoomSummary={id:string;name:string;gameId:string;capacity:number;occupancy:number;state:RoomState}
 export type Room={id:string;networkId:string;name:string;gameId:string;capacity:number;visibility:Visibility;host:string;state:RoomState;revision:number;membershipRevision:number;members:Member[]}
-export type Lobby={user:User;revision:number;signedInUsers:number;rooms:RoomSummary[];activeRoom:Room|null;memberNames:Record<string,string>;competition?:CompetitionView;moderationConfigured?:boolean;operationsConfigured?:boolean}
+export type Lobby={user:User;revision:number;signedInUsers:number;rooms:RoomSummary[];activeRoom:Room|null;memberNames:Record<string,string>;competition?:CompetitionView;moderationConfigured?:boolean;operationsConfigured?:boolean;compactRooms?:boolean;publicRoomCount?:number}
+export type PublicRoomPage={revision:number;offset:number;total:number;entries:RoomSummary[]}
 export type Login={token:string;expiresAt:string;user:User}
 export class ApiError extends Error {constructor(public status:number,message:string){super(message)}}
 export function serverOrigin(raw:string):string{
@@ -30,7 +31,7 @@ export async function request<T>(origin:string,path:string,token:string|null=nul
 export function lobbySocket(origin:string,token:string,receive:(lobby:Lobby)=>void,onStatus:(connected:boolean)=>void):WebSocket{
   const url=new URL('/ws/lobby',origin);url.protocol=url.protocol==='https:'?'wss:':'ws:'
   const ws=new WebSocket(url)
-  ws.onopen=()=>{ws.send(JSON.stringify({type:'authenticate',token}))}
+  ws.onopen=()=>{ws.send(JSON.stringify({type:'authenticate',token,compact:true}))}
   ws.onmessage=e=>{try{const msg=JSON.parse(e.data);if(msg.type==='lobby'&&msg.data?.user){onStatus(true);receive(msg.data)}}catch{ws.close(1002)}}
   ws.onclose=()=>onStatus(false)
   ws.onerror=()=>{ws.close()}

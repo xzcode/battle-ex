@@ -163,7 +163,7 @@ public final class Tournaments {
         List<Slot> slots=e.slots().stream().map(s->new Slot(s.id(),s.round(),s.first(),s.second(),s.state(),List.of(),s.matchId(),s.attempts(),s.winner(),s.ruling())).toList();
         return replace(e,State.CANCELLED,e.entrants(),slots,null,text(reason,4000,true));
     }
-    public Teams.Page<Event> list(int offset,int limit){return Teams.page(events.values().stream().sorted(Comparator.comparingLong(Event::createdAt).reversed().thenComparing(Event::id)).toList(),offset,limit);}
+    public Teams.Page<Event> list(int offset,int limit){return Teams.page(events.values().stream().sorted(Comparator.comparingLong(Event::createdAt).reversed().thenComparing(e->e.id().toString())).toList(),offset,limit);}
     public int count(){return events.size();}
     public Dump exportState(){return new Dump(events.values().stream().sorted(Comparator.comparing(Event::id)).toList());}
     public void importState(Dump d,Competition c){

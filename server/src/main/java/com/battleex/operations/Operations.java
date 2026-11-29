@@ -27,16 +27,24 @@ public final class Operations {
     private boolean root(UUID id){return roots.contains(id);}
     private String key(UUID id,Role role){return id+":"+role;}
     public Access access(UUID user){
-        return new Access(root(user),Arrays.stream(Role.values()).filter(r->root(user)||grants.containsKey(key(user,r))).toList(),roots.isEmpty());
+        return projectedAccess(user,Arrays.stream(Role.values()).filter(r->grants.containsKey(key(user,r))).toList());
     }
-    public void require(UUID user,Role role){
-        if(!root(user)&&!grants.containsKey(key(user,role)))throw new SecurityException("operator role required: "+role);
+    /** Uses only immutable configured roots and a committed role projection. */
+    public Access projectedAccess(UUID user,Collection<Role> roles){
+        return new Access(root(user),Arrays.stream(Role.values()).filter(r->root(user)||roles.contains(r)).toList(),roots.isEmpty());
     }
-    public void requireModeration(UUID user){if(configured())require(user,Role.MODERATOR);}
-    public void requireOverview(UUID user){
-        if(!root(user)&&access(user).roles().isEmpty())throw new SecurityException("operator role required");
+    public static void require(Access access,Role role){
+        if(!access.root()&&!access.roles().contains(role))throw new SecurityException("operator role required: "+role);
     }
-    public void requireRoot(UUID user){if(!root(user))throw new SecurityException("root operator required");}
+    public static void requireModeration(Access access){if(!access.legacyModeration())require(access,Role.MODERATOR);}
+    public static void requireOverview(Access access){
+        if(!access.root()&&access.roles().isEmpty())throw new SecurityException("operator role required");
+    }
+    public static void requireRoot(Access access){if(!access.root())throw new SecurityException("root operator required");}
+    public void require(UUID user,Role role){require(access(user),role);}
+    public void requireModeration(UUID user){requireModeration(access(user));}
+    public void requireOverview(UUID user){requireOverview(access(user));}
+    public void requireRoot(UUID user){requireRoot(access(user));}
     public Grant grant(User actor,User target,Role role,String reason,long now){
         requireRoot(actor.id());validateReason(reason);
         if(role==null||root(target.id()))throw new IllegalArgumentException("invalid delegated role");

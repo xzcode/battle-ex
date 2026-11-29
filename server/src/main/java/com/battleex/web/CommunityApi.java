@@ -25,10 +25,10 @@ public final class CommunityApi {
     public record CheckIn(Boolean ready){}
     public record Ruling(UUID winner,Tournaments.Source source,String reason){}
     public record Reason(String reason){}
-    @GetMapping("/teams") Mono<Teams.Page<Teams.Team>> teams(@RequestHeader(value="Authorization",required=false)String a,@RequestParam(defaultValue="")String search,@RequestParam(defaultValue="0")int offset,@RequestParam(defaultValue="50")int limit){return w.state(()->p.teams(Api.bearer(a),search,offset,limit));}
-    @GetMapping("/teams/mine") Mono<MyTeam> mine(@RequestHeader(value="Authorization",required=false)String a){return w.state(()->new MyTeam(p.myTeam(Api.bearer(a))));}
+    @GetMapping("/teams") Mono<Teams.Page<Teams.Team>> teams(@RequestHeader(value="Authorization",required=false)String a,@RequestParam(defaultValue="")String search,@RequestParam(defaultValue="0")int offset,@RequestParam(defaultValue="50")int limit){return w.teams(p,Api.bearer(a),search,offset,limit);}
+    @GetMapping("/teams/mine") Mono<MyTeam> mine(@RequestHeader(value="Authorization",required=false)String a){return w.myTeam(p,Api.bearer(a)).map(t->new MyTeam(t.orElse(null)));}
     @PostMapping("/teams") @ResponseStatus(HttpStatus.CREATED) Mono<Teams.Team> create(@RequestHeader(value="Authorization",required=false)String a,@RequestBody TeamInput b){return w.state(()->p.createTeam(Api.bearer(a),b.name(),b.tag(),b.description()));}
-    @GetMapping("/teams/{id}") Mono<Teams.Detail> detail(@RequestHeader(value="Authorization",required=false)String a,@PathVariable UUID id){return w.state(()->p.teamDetail(Api.bearer(a),id));}
+    @GetMapping("/teams/{id}") Mono<Teams.Detail> detail(@RequestHeader(value="Authorization",required=false)String a,@PathVariable UUID id){return w.teamDetail(p,Api.bearer(a),id);}
     @PostMapping("/teams/{id}/edit") Mono<Teams.Team> edit(@RequestHeader(value="Authorization",required=false)String a,@PathVariable UUID id,@RequestBody TeamInput b){return w.state(()->p.editTeam(Api.bearer(a),id,b.name(),b.tag(),b.description()));}
     @PostMapping("/teams/{id}/applications") Mono<Teams.Application> apply(@RequestHeader(value="Authorization",required=false)String a,@PathVariable UUID id,@RequestBody ApplicationInput b){return w.state(()->p.applyTeam(Api.bearer(a),id,b.message()));}
     @DeleteMapping("/teams/{id}/applications/mine") @ResponseStatus(HttpStatus.NO_CONTENT) Mono<Void> withdraw(@RequestHeader(value="Authorization",required=false)String a,@PathVariable UUID id){return w.stateRun(()->p.withdrawTeam(Api.bearer(a),id));}
@@ -38,8 +38,8 @@ public final class CommunityApi {
     @DeleteMapping("/teams/{id}/members/{user}") @ResponseStatus(HttpStatus.NO_CONTENT) Mono<Void> remove(@RequestHeader(value="Authorization",required=false)String a,@PathVariable UUID id,@PathVariable UUID user){return w.stateRun(()->p.removeTeamMember(Api.bearer(a),id,user));}
     @DeleteMapping("/teams/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) Mono<Void> disband(@RequestHeader(value="Authorization",required=false)String a,@PathVariable UUID id){return w.stateRun(()->p.disbandTeam(Api.bearer(a),id));}
 
-    @GetMapping("/events") Mono<Teams.Page<Tournaments.Event>> events(@RequestHeader(value="Authorization",required=false)String a,@RequestParam(defaultValue="0")int offset,@RequestParam(defaultValue="30")int limit){return w.state(()->p.events(Api.bearer(a),offset,limit));}
-    @GetMapping("/events/{id}") Mono<Tournaments.Event> event(@RequestHeader(value="Authorization",required=false)String a,@PathVariable UUID id){return w.state(()->p.event(Api.bearer(a),id));}
+    @GetMapping("/events") Mono<Teams.Page<Tournaments.Event>> events(@RequestHeader(value="Authorization",required=false)String a,@RequestParam(defaultValue="0")int offset,@RequestParam(defaultValue="30")int limit){return w.events(p,Api.bearer(a),offset,limit);}
+    @GetMapping("/events/{id}") Mono<Tournaments.Event> event(@RequestHeader(value="Authorization",required=false)String a,@PathVariable UUID id){return w.event(p,Api.bearer(a),id);}
     @PostMapping("/events/{id}/register") Mono<Tournaments.Event> register(@RequestHeader(value="Authorization",required=false)String a,@PathVariable UUID id){return w.state(()->p.registerEvent(Api.bearer(a),id));}
     @DeleteMapping("/events/{id}/register") Mono<Tournaments.Event> leave(@RequestHeader(value="Authorization",required=false)String a,@PathVariable UUID id){return w.state(()->p.withdrawEvent(Api.bearer(a),id));}
     @PostMapping("/events/{id}/slots/{slot}/check-in") Mono<Tournaments.Event> check(@RequestHeader(value="Authorization",required=false)String a,@PathVariable UUID id,@PathVariable int slot,@RequestBody CheckIn b){return w.state(()->{if(b.ready()==null)throw new IllegalArgumentException("ready required");return p.checkInEvent(Api.bearer(a),id,slot,b.ready());});}

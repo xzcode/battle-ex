@@ -62,10 +62,10 @@ public final class LobbySocket implements WebSocketHandler {
                     if (first.isOnError()) return inbound.then();
                     if (!first.hasValue()) return Mono.<Void>empty();
                     return Mono.fromCallable(()->authenticate(first.get()))
-                            .flatMap(token -> work.authenticatedUser(platform,token).flatMap(user->{
+                            .flatMap(auth -> work.authenticatedUser(platform,auth.token()).flatMap(user->{
                                 Flux<WebSocketMessage> outbound = work.lobbyTicks(user.id())
                                         .onBackpressureLatest()
-                                        .concatMap(tick -> work.lobby(platform,token), 1)
+                                        .concatMap(tick -> work.lobby(platform,auth.token(),auth.compact()), 1)
                                         .distinctUntilChanged()
                                         .concatMap(lobby -> Mono.fromCallable(() -> json.writeValueAsString(
                                                 Map.of("type","lobby","data",lobby))), 1)
@@ -85,13 +85,15 @@ public final class LobbySocket implements WebSocketHandler {
                 .onErrorResume(e -> session.close(CloseStatus.SERVER_ERROR));
     }
 
-    private String authenticate(String text) {
+    private record Auth(String token,boolean compact){}
+    private Auth authenticate(String text) {
         try {
             var node = json.readTree(text);
             if (node == null || !"authenticate".equals(node.path("type").asText()) ||
                     !node.path("token").isTextual()) throw new InvalidFrame();
             String token = node.get("token").asText();
-            return token;
+            if(node.has("compact")&&!node.get("compact").isBoolean())throw new InvalidFrame();
+            return new Auth(token,node.path("compact").asBoolean(false));
         } catch (Platform.Unauthorized e) {
             throw e;
         } catch (Exception e) {
