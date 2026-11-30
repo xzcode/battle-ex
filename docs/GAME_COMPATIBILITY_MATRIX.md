@@ -1,0 +1,53 @@
+# Windows LAN game compatibility and dual-peer acceptance
+
+## Current acceptance boundary
+
+The original Windows network CI passed one installed SCM service and one
+real Windows Wintun adapter communicating with a simulated packet-queue
+peer. It does not establish two native Windows game clients.
+
+The new Dual Windows native peer acceptance workflow runs two separate
+windows-2025 jobs and one disposable Ubuntu coordinator. Each Windows
+job installs the actual network service and verified official Wintun DLL.
+Both join a private fixture room on the real Battle EX authority. Native
+TCP/UDP sockets send and receive unique application payloads, five round
+trips each in both directions, using the shared encrypted WSS relay. The
+test checks the remote peer identity, local virtual IP, active relay,
+peer withdrawal, and removal of the virtual IP on leave. It also probes
+the allowlisted Warcraft III-style directed UDP broadcast and records
+whether a real Windows UDP receiver observes it. Discovery is a separate
+compatibility gate, not implied by a passing TCP/UDP fixture.
+
+The coordinator uses only loopback services inside its Linux job and a
+temporary Cloudflare Quick Tunnel for HTTPS/WSS. It creates two random
+fixture accounts in memory, denies registration/login and relay-control
+routes on the public proxy, and permits only necessary authenticated
+fixture APIs and the authorized relay. Each peer uploads only an
+ephemeral RSA public key to the same workflow run/attempt. The manifest
+contains separate RSA-OAEP encrypted fixture credentials, not plaintext
+tokens. Private keys never enter artifacts. A finite job timeout and
+cleanup stop the tunnel, authority and relay. This is a development
+fixture, not a production deployment, real NAT certification or a
+general-purpose public relay. It does not depend on any user's server,
+database, domain, GitHub PAT or repository secrets.
+
+## Matrix
+
+| Gate | Status before first dual-run acceptance |
+| --- | --- |
+| Two installed native Windows service/Wintun peers | CI implemented, result pending |
+| Native TCP and UDP via forced WSS relay | CI implemented, result pending |
+| Directed broadcast receive on two Windows peers | Experimental CI measurement |
+| Actual two-Windows direct ICE/NAT | Open; needs public UDP/STUN test path |
+| Warcraft III LAN discover/join/gameplay | Open; exact lawful game binaries and interactive test |
+| Red Alert 2 LAN/IPX/edition compatibility | Open |
+| CS 1.6 dedicated server plus real Windows client | Open |
+| Open-source game's real LAN multiplayer | Open; select lawful redistributable fixture |
+| Commercial game result/anti-cheat certification | Open |
+
+No commercial game binaries are downloaded, copied or distributed by
+these tests. A successful network result is not a game compatibility
+certificate. Quick Tunnel availability and latency are not production
+performance metrics. Preserve the previous single-VM standard-user
+pipe ACL acceptance; the dual-VM fixture uses the disposable runner's
+existing account and does not claim a second standard-user ACL test.
