@@ -51,3 +51,16 @@ certificate. Quick Tunnel availability and latency are not production
 performance metrics. Preserve the previous single-VM standard-user
 pipe ACL acceptance; the dual-VM fixture uses the disposable runner's
 existing account and does not claim a second standard-user ACL test.
+
+## First dual-run evidence (2026-11-30)
+
+[Run 46350652271](https://github.com/xzcode/battle-ex/actions/runs/46350652271):
+both independent Windows jobs installed the SCM service and reported
+a real Wintun overlay IP. Both immediately failed TCP listener binding
+with WSAEADDRNOTAVAIL. IP enumeration does not establish Winsock readiness.
+The next candidate waits a bounded interval for real TCP and UDP listener
+binds on the assigned IP, preserves Windows address validation, and
+prints dedicated adapter address-state diagnostics if binding still fails.
+A peer reports failure to the coordinator so the run need not wait the
+whole coordinator deadline. TCP/UDP transfer and actual game support
+are still open until a subsequent real runner passes.

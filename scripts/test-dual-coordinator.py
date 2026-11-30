@@ -32,6 +32,7 @@ run_id, attempt, sha = (os.environ[n] for n in ("GITHUB_RUN_ID", "GITHUB_RUN_ATT
 assert re.fullmatch(r"\d+", run_id) and re.fullmatch(r"\d+", attempt) and re.fullmatch(r"[a-f0-9]{40}", sha)
 lock = threading.Lock()
 accounts, barriers, results = {}, {}, {}
+failed_peers = set()
 fixture_room = None
 nonce = secrets.token_hex(16)
 processes, logs = [], []
@@ -154,8 +155,12 @@ class Control(http.server.BaseHTTPRequestHandler):
                         return self.send_json(409, {})
                     reached = barriers.setdefault(phase, set())
                     reached.add(role)
-                    return self.send_json(200, {"ready": reached == set(ROLES)})
+                    return self.send_json(200, {"ready": reached == set(ROLES),
+                                                "failed": bool(failed_peers)})
                 if self.path == "/ci/result":
+                    if body.get("ok") is False:
+                        failed_peers.add(role)
+                        return self.send_json(200, {"recorded": True})
                     if body.get("ok") is not True or role not in barriers.get("left", set()):
                         return self.send_json(409, {})
                     # Store only boolean evidence and count; no caller-controlled text.
@@ -273,12 +278,15 @@ def main():
         print("PASS: temporary HTTPS, isolated accounts, closed registration and encrypted per-runner credentials",flush=True)
         def both():
             with lock:
-                return set(results) == set(ROLES)
+                return set(results) == set(ROLES) or bool(failed_peers)
         wait_for("both independent Windows peers", 780, both)
         with lock:
             evidence = {"run":run_id,"attempt":attempt,"sha":sha,"peers":dict(results),
+                        "failedPeers":sorted(failed_peers),
                         "distinctRunnerIdentities":True,"forcedRelay":True}
         (OUT/"result.json").write_text(json.dumps(evidence,indent=2)+"\n")
+        if evidence["failedPeers"]:
+            raise RuntimeError("native peer failure reported: "+", ".join(evidence["failedPeers"]))
         print("PASS: two independent authenticated Windows jobs completed native TCP/UDP and cleanup",flush=True)
 
 if __name__ == "__main__":

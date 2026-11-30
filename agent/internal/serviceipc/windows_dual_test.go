@@ -69,11 +69,25 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		defer res.Body.Close()
 		return res.StatusCode == 200 && json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(out) == nil
 	}
+	// Report a failed peer immediately; otherwise the coordinator spends
+	// its entire deadline waiting for a result that cannot arrive.
+	t.Cleanup(func() {
+		if t.Failed() {
+			var out struct{ Recorded bool }
+			_ = control("result", map[string]any{"ok": false}, &out)
+		}
+	})
 	barrier := func(phase string) {
 		t.Helper()
 		waitFor(t, "both peers at "+phase, 120*time.Second, func() bool {
-			var out struct{ Ready bool }
-			return control("barrier", map[string]any{"phase": phase}, &out) && out.Ready
+			var out struct{ Ready, Failed bool }
+			if !control("barrier", map[string]any{"phase": phase}, &out) {
+				return false
+			}
+			if out.Failed {
+				t.Fatal("other native peer reported a failure")
+			}
+			return out.Ready
 		})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
@@ -128,16 +142,45 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		}
 		defer exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name="+name).Run()
 	}
-	tcp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(localIP), Port: 39120})
-	if err != nil {
-		t.Fatal(err)
+	// Windows may enumerate a newly configured IPv4 address before it is
+	// usable by Winsock (e.g. duplicate address detection). An adapter
+	// listing alone is not application readiness. Require both real
+	// listeners on the authorized IP, without falling back to wildcard
+	// binds or disabling the system's address validation.
+	var tcp *net.TCPListener
+	var udp *net.UDPConn
+	var lastBindErr error
+	bindStart := time.Now()
+	bindDeadline := bindStart.Add(45 * time.Second)
+	for time.Now().Before(bindDeadline) {
+		current := status()
+		if current.State == "running" && current.IP == localIP &&
+			current.RoomID == room && len(current.Peers) == 1 &&
+			current.Peers[0].IP == remoteIP && adapterHasIP(localIP) {
+			tcp, lastBindErr = net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(localIP), Port: 39120})
+			if lastBindErr == nil {
+				udp, lastBindErr = net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(localIP), Port: 39121})
+				if lastBindErr == nil {
+					break
+				}
+				_ = tcp.Close()
+				tcp = nil
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if tcp == nil || udp == nil {
+		current := status()
+		// Read-only diagnostics: no interface, route, firewall or DAD
+		// changes. Output only the dedicated test adapter and address state.
+		out, _ := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+			"Get-NetIPAddress -InterfaceAlias battle0 -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object IPAddress,AddressState,PrefixLength,InterfaceIndex | Format-Table -AutoSize | Out-String").CombinedOutput()
+		t.Fatalf("native IP not bindable after 45s: state=%s revision=%d peerCount=%d lastBind=%v; address diagnostics: %s",
+			current.State, current.Revision, len(current.Peers), lastBindErr, out)
 	}
 	defer tcp.Close()
-	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(localIP), Port: 39121})
-	if err != nil {
-		t.Fatal(err)
-	}
 	defer udp.Close()
+	t.Logf("PASS: Winsock bound TCP and UDP listeners to the authorized overlay IP (%s)", time.Since(bindStart).Round(time.Millisecond))
 	discovery, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 6112})
 	if err != nil {
 		t.Fatal(err)
