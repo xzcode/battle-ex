@@ -38,7 +38,7 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		return s
 	}
 	mode := get("MODE")
-	if mode != "relay" && mode != "ice" {
+	if mode != "relay" && mode != "ice" && mode != "game" {
 		t.Fatal("invalid transport mode")
 	}
 	origin, issuer, token := get("ORIGIN"), get("ISSUER"), get("TOKEN")
@@ -144,9 +144,13 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	}()
 	status := func() roomnet.Status { mu.Lock(); defer mu.Unlock(); return latest }
 	var localIP, remoteIP string
+	discoveryProfile := "warcraft3-directed-v1"
+	if mode == "game" {
+		discoveryProfile = ""
+	}
 	waitFor(t, "native adapter with authorized remote Windows peer", 120*time.Second, func() bool {
 		s := status()
-		if s.State != "running" || s.RoomID != room || s.DiscoveryProfile != "warcraft3-directed-v1" || len(s.Peers) != 1 || s.Peers[0].UserID != peer || !adapterHasIP(s.IP) {
+		if s.State != "running" || s.RoomID != room || s.DiscoveryProfile != discoveryProfile || len(s.Peers) != 1 || s.Peers[0].UserID != peer || !adapterHasIP(s.IP) {
 			return false
 		}
 		localIP, remoteIP = s.IP, s.Peers[0].IP
@@ -156,9 +160,13 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	broadcast := net.ParseIP(localIP).To4()
 	broadcast[3] = 255
 	// Disposable VM only; narrow inbound rules, never disable the firewall.
-	for i, spec := range []struct{ proto, port, local string }{
-		{"TCP", "39120", localIP}, {"UDP", "39121", localIP}, {"UDP", "6112", broadcast.String()},
-	} {
+	rules := []struct{ proto, port, local string }{
+		{"TCP", "39120", localIP}, {"UDP", "39121", localIP},
+	}
+	if mode != "game" {
+		rules = append(rules, struct{ proto, port, local string }{"UDP", "6112", broadcast.String()})
+	}
+	for i, spec := range rules {
 		name := "Battle EX dual CI " + role + " " + string(rune('0'+i))
 		args := []string{"advfirewall", "firewall", "add", "rule", "name=" + name, "dir=in", "action=allow", "protocol=" + spec.proto,
 			"localport=" + spec.port, "localip=" + spec.local, "remoteip=" + remoteIP, "profile=any"}
@@ -206,11 +214,14 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	defer tcp.Close()
 	defer udp.Close()
 	t.Logf("PASS: Winsock bound TCP and UDP listeners to the authorized overlay IP (%s)", time.Since(bindStart).Round(time.Millisecond))
-	discovery, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 6112})
-	if err != nil {
-		t.Fatal(err)
+	var discovery *net.UDPConn
+	if mode != "game" {
+		discovery, err = net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 6112})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer discovery.Close()
 	}
-	defer discovery.Close()
 	marker := []byte("battle-ex-ci:" + nonce + ":" + role)
 	peerMarker := []byte("battle-ex-ci:" + nonce + ":" + other)
 	var gotDiscovery atomic.Bool
@@ -245,18 +256,20 @@ func TestWindowsDualNativePeer(t *testing.T) {
 			}
 		}
 	}()
-	go func() {
-		b := make([]byte, 256)
-		for {
-			n, from, e := discovery.ReadFromUDP(b)
-			if e != nil {
-				return
+	if discovery != nil {
+		go func() {
+			b := make([]byte, 256)
+			for {
+				n, from, e := discovery.ReadFromUDP(b)
+				if e != nil {
+					return
+				}
+				if from.IP.String() == remoteIP && string(b[:n]) == string(peerMarker) {
+					gotDiscovery.Store(true)
+				}
 			}
-			if from.IP.String() == remoteIP && string(b[:n]) == string(peerMarker) {
-				gotDiscovery.Store(true)
-			}
-		}
-	}()
+		}()
+	}
 	barrier("ready")
 	tcpEcho := func() bool {
 		d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(localIP)}, Timeout: 3 * time.Second}
@@ -296,7 +309,7 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		s := status()
 		return len(s.Peers) == 1 && s.Peers[0].RelayConnected
 	})
-	if mode == "relay" {
+	if mode != "ice" {
 		t.Log("PASS: five native TCP and UDP round trips through forced WSS relay")
 	} else {
 		t.Log("PASS: five native TCP and UDP round trips with ICE enabled and relay available")
@@ -395,32 +408,38 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		t.Log("PASS: native TCP and UDP traffic via restored WSS after actual ICE signaling loss")
 	}
 
-	sender, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(localIP)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := sender.SyscallConn()
-	if err != nil {
-		sender.Close()
-		t.Fatal(err)
-	}
-	var socketErr error
-	if err = raw.Control(func(fd uintptr) {
-		socketErr = windows.SetsockoptInt(windows.Handle(fd), windows.SOL_SOCKET, windows.SO_BROADCAST, 1)
-	}); err != nil || socketErr != nil {
-		sender.Close()
-		t.Fatal("enable directed broadcast", err, socketErr)
-	}
-	for end := time.Now().Add(12 * time.Second); time.Now().Before(end); {
-		_, _ = sender.WriteToUDP(marker, &net.UDPAddr{IP: broadcast, Port: 6112})
-		time.Sleep(500 * time.Millisecond)
-	}
-	sender.Close()
-	if gotDiscovery.Load() {
-		t.Log("PASS: native directed broadcast received")
+	if mode == "game" {
+		runNativeGameFixture(t, role, localIP, remoteIP, nonce, func(phase string) { barrier(phase) })
 	} else {
-		t.Log("OPEN: directed broadcast receive not observed; game discovery gate remains open")
+		sender, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(localIP)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := sender.SyscallConn()
+		if err != nil {
+			sender.Close()
+			t.Fatal(err)
+		}
+		var socketErr error
+		if err = raw.Control(func(fd uintptr) {
+			socketErr = windows.SetsockoptInt(windows.Handle(fd), windows.SOL_SOCKET, windows.SO_BROADCAST, 1)
+		}); err != nil || socketErr != nil {
+			sender.Close()
+			t.Fatal("enable directed broadcast", err, socketErr)
+		}
+		for end := time.Now().Add(12 * time.Second); time.Now().Before(end); {
+			_, _ = sender.WriteToUDP(marker, &net.UDPAddr{IP: broadcast, Port: 6112})
+			time.Sleep(500 * time.Millisecond)
+		}
+		sender.Close()
+		if gotDiscovery.Load() {
+			t.Log("PASS: native directed broadcast received")
+		} else {
+			t.Log("OPEN: directed broadcast receive not observed; game discovery gate remains open")
+		}
 	}
+	// G3 uses a real custom unicast game, not the Warcraft-specific
+	// discovery profile. G1/G2 retain their separate broadcast checks.
 	barrier("discovery")
 	api := testAPI{origin, client}
 	if role == "b" {
@@ -437,6 +456,11 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	if mode == "ice" {
 		evidence["directTraffic"] = directTraffic
 		evidence["fallbackTraffic"] = fallbackTraffic
+	}
+	if mode == "game" {
+		evidence["gameCommit"] = teeworldsCommit
+		evidence["gameJoined"] = true
+		evidence["gameSynced"] = true
 	}
 	var result struct{ Recorded bool }
 	if !control("result", map[string]any{"ok": true, "evidence": evidence}, &result) || !result.Recorded {

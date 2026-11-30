@@ -7,7 +7,7 @@ real Windows Wintun adapter communicating with a simulated packet-queue
 peer. It does not establish two native Windows game clients.
 
 The Dual Windows native peer acceptance workflow runs two separate
-windows-2025 jobs and one disposable Ubuntu coordinator per transport mode. Each Windows
+windows-2025 jobs and one disposable Ubuntu coordinator per fixture mode. Each Windows
 job installs the actual network service and verified official Wintun DLL.
 Both join a private fixture room on the real Battle EX authority. Native
 TCP/UDP sockets send and receive unique application payloads, five round
@@ -38,11 +38,11 @@ database, domain, GitHub PAT or repository secrets.
 | Two installed native Windows service/Wintun peers | Passed: run 46363908338 |
 | Native TCP and UDP via forced WSS relay | Passed: run 46363908338 |
 | Directed broadcast receive on two Windows peers | Passed in both directions: run 46363908338 |
-| Actual two-Windows direct ICE/NAT | Strict G2 fixture implemented; result pending |
+| Actual two-Windows direct ICE/NAT | Passed: run 46382039700 |
 | Warcraft III LAN discover/join/gameplay | Open; exact lawful game binaries and interactive test |
 | Red Alert 2 LAN/IPX/edition compatibility | Open |
 | CS 1.6 dedicated server plus real Windows client | Open |
-| Open-source game's real LAN multiplayer | Open; select lawful redistributable fixture |
+| Open-source game's real LAN multiplayer | G3 Teeworlds source-built server/client fixture; result pending |
 | Commercial game result/anti-cheat certification | Open |
 
 No commercial game binaries are downloaded, copied or distributed by
@@ -145,3 +145,56 @@ The six coordinator unit tests cover bounded tunnel bootstrap, actual
 loopback health checks, the two-party outage/resume ordering, repeated
 phase votes, rejection of a direct claim without a data outage, and
 disagreement between direct results.
+
+## G2 actual Windows direct/fallback evidence (2026-11-30)
+
+[Run 46382039700](https://github.com/xzcode/battle-ex/actions/runs/46382039700),
+commit 12f65bcd4903ef26a854356b30dc6775437c3cb5: all six jobs passed.
+Both [ICE peer A](https://github.com/xzcode/battle-ex/actions/runs/46382039700/job/141723204512)
+and [ICE peer B](https://github.com/xzcode/battle-ex/actions/runs/46382039700/job/141723204660)
+selected ICE on the first attempt, observed server-reflexive candidates,
+and completed 5/5 TCP and UDP application round trips after the data
+relay process was stopped, with actual direct transmit and receive
+counters increasing. Both completed fresh TCP and UDP round trips after
+the coordinator restored data relay and terminated the separate ICE
+signaling process; both reported directed broadcast reception, room
+revocation and native virtual address removal.
+The [ICE coordinator](https://github.com/xzcode/battle-ex/actions/runs/46382039700/job/141723204632)
+confirmed each process transition and both strict gates. Forced relay
+regression also passed. This verifies the particular GitHub Runner
+network environment, not every residential NAT or long-duration match.
+
+## G3: actual open-source game session (development fixture)
+
+Selected game: [Teeworlds](https://github.com/teeworlds/teeworlds),
+pinned upstream source commit 5d682733e482950f686663c129adc4b751c8d790
+with pinned map and language submodules. Its own CMake HEADLESS_CLIENT
+option builds the genuine native client without graphics and the
+dedicated server. Code, map and other asset licenses remain upstream
+(including the code's zlib-style license and the asset licenses);
+the game is built on ephemeral Windows jobs and is not bundled in
+Battle EX binaries, installers, releases, or uploaded as an artifact.
+
+A separate game-mode coordinator uses a private custom-game room and
+forced WSS relay, with no Warcraft-specific broadcast profile. Both
+Windows peers must still pass the existing native TCP/UDP baseline.
+Peer A runs the actual Teeworlds dedicated server on the authorized
+overlay IP and dm1 map with public server registration disabled. Peer B
+runs the unmodified headless client built from the same source and
+connects directly to A's overlay IP. The real server must record the
+remote overlay source entering the game and the real client must reach
+STATE_ONLINE (which requires valid game snapshots). A uses only the
+ephemeral game's loopback external console to check the player list and
+send two distinct actual in-game chat messages; B must receive both
+without leaving the game, with at least 15 seconds between messages
+on the host. This proves a sustained actual game protocol session, not
+just a connection or synthetic UDP echo. Both then leave the Battle EX
+room and validate native address cleanup.
+
+The G1/G2 broadcast checks remain independent. In game mode
+discoveryReceived=false means not applicable, not failed Teeworlds
+discovery; the game joins via an explicit virtual IP. No graphical
+rendering, interactive player controls, two simultaneous playing clients,
+commercial game compatibility, or real-game ICE performance is claimed.
+The first Windows source build and game session must still run in CI
+before this gate can be marked passed.

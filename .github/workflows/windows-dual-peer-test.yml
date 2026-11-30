@@ -9,6 +9,9 @@ on:
       - 'scripts/test-windows-dual-peer.py'
       - 'scripts/ci-dual-proxy/**'
       - 'agent/internal/serviceipc/windows_dual_test.go'
+      - 'agent/internal/serviceipc/windows_game_fixture_test.go'
+      - 'agent/internal/serviceipc/game_evidence_test.go'
+      - 'scripts/build-ci-teeworlds.ps1'
       - 'agent/internal/roomnet/agent.go'
       - 'agent/go.mod'
       - 'agent/go.sum'
@@ -25,9 +28,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [relay, ice]
+        mode: [relay, ice, game]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       BATTLE_DUAL_MODE: ${{ matrix.mode }}
       GH_TOKEN: ${{ github.token }}
@@ -70,7 +73,7 @@ jobs:
           mkdir -p artifacts/dual-coordinator
           nohup python -u scripts/test-dual-coordinator.py > artifacts/dual-coordinator/coordinator.log 2>&1 </dev/null &
           echo $! > artifacts/dual-coordinator/process.pid
-          for i in $(seq 1 1000); do
+          for i in $(seq 1 1500); do
             if test -f artifacts/dual-coordinator/endpoint.json; then exit 0; fi
             if test -f artifacts/dual-coordinator/exit-code.txt; then
               tail -50 artifacts/dual-coordinator/coordinator.log
@@ -144,10 +147,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [relay, ice]
+        mode: [relay, ice, game]
         peer: [a, b]
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       BATTLE_DUAL_MODE: ${{ matrix.mode }}
       BATTLE_DUAL_ROLE: ${{ matrix.peer }}
@@ -158,6 +161,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Build pinned upstream Teeworlds native client and server
+        if: matrix.mode == 'game'
+        shell: pwsh
+        run: |
+          ./scripts/build-ci-teeworlds.ps1
       - name: Generate ephemeral job key
         run: python scripts/test-windows-dual-peer.py key
       - uses: actions/upload-artifact@v4
@@ -205,6 +213,8 @@ jobs:
         if: always()
         with:
           name: dual-native-peer-${{ matrix.mode }}-${{ matrix.peer }}-${{ github.run_attempt }}
-          path: artifacts/dual-peer-${{ matrix.peer }}/result.txt
+          path: |
+            artifacts/dual-peer-${{ matrix.peer }}/result.txt
+            artifacts/dual-peer-${{ matrix.peer }}/game-evidence.json
           if-no-files-found: warn
           retention-days: 7

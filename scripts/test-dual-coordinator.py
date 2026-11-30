@@ -26,9 +26,11 @@ OUT.mkdir(parents=True, exist_ok=True)
 ROLES = ("a", "b")
 REPO = "xzcode/battle-ex"
 MODE = os.environ.get("BATTLE_DUAL_MODE", "relay")
-assert MODE in ("relay", "ice")
+assert MODE in ("relay", "ice", "game")
 ICE_PHASES = ("ice-ready", "ice-proven", "relay-restored")
-PHASES = ("ready", "traffic") + (ICE_PHASES if MODE == "ice" else ()) + ("discovery", "left")
+GAME_PHASES = ("game-ready", "game-joined", "game-message", "game-synced")
+PHASES = ("ready", "traffic") + (ICE_PHASES if MODE == "ice" else GAME_PHASES if MODE == "game" else ()) + ("discovery", "left")
+GAME_COMMIT = "5d682733e482950f686663c129adc4b751c8d790"
 assert os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Linux"
 assert os.environ.get("GITHUB_REPOSITORY") == REPO and os.environ.get("GITHUB_REF") == "refs/heads/master"
 run_id, attempt, sha = (os.environ[n] for n in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA"))
@@ -181,7 +183,7 @@ def peer_public_keys(d):
                 "-n",f"dual-peer-key-{MODE}-{role}-{attempt}","-D",str(target)],
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
             return r.returncode == 0 and (target/"public.pem").is_file() and (target/"peer.json").is_file()
-        wait_for("public key from runner "+role,420,download)
+        wait_for("public key from runner "+role,900 if MODE == "game" else 420,download)
         meta = json.loads((target/"peer.json").read_text())
         if (meta["run"],meta["attempt"],meta["sha"],meta["mode"],meta["role"]) != (run_id,attempt,sha,MODE,role):
             raise ValueError("wrong peer artifact identity")
@@ -325,6 +327,10 @@ class Control(http.server.BaseHTTPRequestHandler):
                             or not ice_gate.signal_stopped):
                             return self.send_json(400, {})
                         extra = ("directTraffic", "fallbackTraffic")
+                    if MODE == "game":
+                        if report.get("gameCommit") != GAME_COMMIT or report.get("gameJoined") is not True or report.get("gameSynced") is not True:
+                            return self.send_json(400, {})
+                        extra = ("gameCommit", "gameJoined", "gameSynced")
                     results[role] = {k: report[k] for k in keys + ("discoveryReceived",) + extra}
                     return self.send_json(200, {"recorded": True})
             self.send_json(404, {})
@@ -389,7 +395,7 @@ def main():
                 context=tls,want=201)
         a,b = (accounts[role]["token"] for role in ROLES)
         room = http_json(local_api,"/api/v1/rooms","POST",
-            {"name":"Dual Windows CI","gameId":"warcraft3","capacity":2,"visibility":"PRIVATE"},
+            {"name":"Dual Windows CI","gameId":"custom" if MODE == "game" else "warcraft3","capacity":2,"visibility":"PRIVATE"},
             a,tls,201)
         fixture_room = room["id"]
         invite = http_json(local_api,f"/api/v1/rooms/{fixture_room}/invitation",token=a,context=tls)
@@ -460,7 +466,7 @@ def main():
         with lock:
             evidence = {"run":run_id,"attempt":attempt,"sha":sha,"mode":MODE,"peers":dict(results),
                         "failedPeers":sorted(failed_peers),
-                        "distinctRunnerIdentities":True,"forcedRelay":MODE == "relay"}
+                        "distinctRunnerIdentities":True,"forcedRelay":MODE != "ice"}
             if MODE == "ice":
                 evidence.update({"iceSelected":dict(ice_gate.selected),
                                  "dataRelayStopped":ice_gate.paused_ever,
@@ -472,6 +478,8 @@ def main():
         if evidence["failedPeers"]:
             raise RuntimeError("native peer failure reported: "+", ".join(evidence["failedPeers"]))
         print("PASS: two independent authenticated Windows jobs completed native TCP/UDP and cleanup",flush=True)
+        if MODE == "game":
+            print("PASS: pinned upstream Teeworlds native server/client joined and exchanged game messages through forced WSS relay",flush=True)
         if MODE == "ice":
             if not evidence["directVerified"] or not evidence["fallbackVerified"]:
                 raise RuntimeError("ICE direct gate not proven; inspect result.json (fallback evidence retained)")

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 assert os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Windows"
 assert os.environ.get("GITHUB_REPOSITORY") == "xzcode/battle-ex" and os.environ.get("GITHUB_REF") == "refs/heads/master"
 mode = os.environ.get("BATTLE_DUAL_MODE", "relay")
-assert mode in ("relay", "ice")
+assert mode in ("relay", "ice", "game")
 role = os.environ["BATTLE_DUAL_ROLE"]
 assert role in ("a", "b")
 run, attempt, sha = (os.environ[x] for x in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA"))
@@ -69,7 +69,7 @@ def test(manifest_path):
     private.unlink()
     account = json.loads(raw)
     del raw
-    env = dict(os.environ,BATTLE_DUAL_MODE=mode,BATTLE_DUAL_ORIGIN=origin,BATTLE_DUAL_ISSUER=issuer,BATTLE_WINDOWS_DUAL_TEST="true")
+    env = dict(os.environ,BATTLE_DUAL_GAME_EVIDENCE=str(OUT),BATTLE_DUAL_MODE=mode,BATTLE_DUAL_ORIGIN=origin,BATTLE_DUAL_ISSUER=issuer,BATTLE_WINDOWS_DUAL_TEST="true")
     for k,field,pattern in [
         ("TOKEN","token",r"[A-Za-z0-9_-]{43}"),("USER","userId",r"[a-f0-9-]{36}"),
         ("PEER","peerId",r"[a-f0-9-]{36}"),("ROOM","roomId",r"[a-f0-9-]{36}"),("NONCE","nonce",r"[a-f0-9]{32}")]:
