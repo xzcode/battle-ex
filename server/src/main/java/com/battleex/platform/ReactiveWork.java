@@ -64,6 +64,8 @@ public final class ReactiveWork implements DisposableBean {
     public Mono<com.battleex.room.RoomDirectory.RoomView> roomBuild(Platform p,String token,java.util.UUID id,com.battleex.room.RoomDirectory.GameBuild build){return cluster.roomBuild(p,token,id,build,state);}
     public Mono<java.util.Optional<com.battleex.network.RelayDirectory.Limits>> relayHeartbeat(com.battleex.network.NetworkAuthority n,String secret,com.battleex.network.RelayDirectory.Heartbeat h){return cluster.relayHeartbeat(n,secret,h,state);}
     public Mono<Boolean> relayAuthorize(com.battleex.network.NetworkAuthority n,String secret,String instance,com.battleex.network.NetworkAuthority.Lease lease){return cluster.relayAuthorize(n,secret,instance,lease,state);}
+    public Mono<List<com.battleex.network.RelayDirectory.PublicStatus>> relayStatus(com.battleex.network.NetworkAuthority n,String token){return cluster.relayStatus(n,token,state);}
+    public Mono<Void> disconnectDevice(com.battleex.network.NetworkAuthority n,String token){return cluster.disconnectDevice(n,token,state);}
     public Mono<com.battleex.network.RelayDirectory.History> relayHistory(com.battleex.network.NetworkAuthority n,String token,String node){return cluster.relayHistory(n,token,node,state);}
     public Mono<Platform.User> authenticatedUser(Platform p,String token){return cluster.authenticatedUser(p,token,state);}
     public Mono<java.util.Optional<com.battleex.network.NetworkAuthority.SignedSnapshot>> fastSnapshot(String token,String nonce,java.util.Map<String,Integer> measurements){return cluster.fastSnapshot(token,nonce,measurements,state);}

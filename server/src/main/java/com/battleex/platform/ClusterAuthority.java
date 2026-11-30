@@ -59,8 +59,8 @@ public final class ClusterAuthority implements SmartInitializingSingleton, Dispo
         public Unavailable(){super("shared authority unavailable; retry later");}
     }
     private static final class Conflict extends RuntimeException {}
-    public record StorageMetrics(String mode,long cachedVersion,long transactionAttempts,long rowCommits,long retries,long cacheHits,long fullLoads,long deltaLoads,long changedRows,long projectedReads,long scopedRoomWrites,long scopedRelayWrites,long leaseReads,long scopedSnapshots,long snapshotFallbacks,long scopedAdmissions,long scopedQueueWrites,long activityFallbacks,long scopedMatchAssignments,long maintenanceRuns,long maintenanceSkips,long scopedAllocations,long scopedRenewals,long reclaimedAllocations) {}
-    public StorageMetrics storageMetrics(){return split==null?new StorageMetrics(enabled?"mongo":"memory",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0):split.metrics();}
+    public record StorageMetrics(String mode,long cachedVersion,long transactionAttempts,long rowCommits,long retries,long cacheHits,long fullLoads,long deltaLoads,long changedRows,long projectedReads,long scopedRoomWrites,long scopedRelayWrites,long leaseReads,long scopedSnapshots,long snapshotFallbacks,long scopedAdmissions,long scopedQueueWrites,long activityFallbacks,long scopedMatchAssignments,long maintenanceRuns,long maintenanceSkips,long scopedAllocations,long scopedRenewals,long reclaimedAllocations,long scopedDeviceDisconnects) {}
+    public StorageMetrics storageMetrics(){return split==null?new StorageMetrics(enabled?"mongo":"memory",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0):split.metrics();}
     public Mono<MatchArchive.Detail> matchDetail(Platform p,String token,UUID id,Scheduler worker){return splitMode&&ready?split.reads.matchDetail(token,id):execute(()->p.matchDetail(token,id),worker);}
     public Mono<List<MatchArchive.Live>> liveMatches(Platform p,String token,Scheduler worker){return splitMode&&ready?split.reads.liveMatches(token):execute(()->p.liveMatches(token),worker);}
     public Mono<Moderation.Page<Moderation.Report>> ownReports(Platform p,String token,int offset,int limit,Scheduler worker){return splitMode&&ready?split.reads.ownReports(token,offset,limit):execute(()->p.ownReports(token,offset,limit),worker);}
@@ -120,6 +120,12 @@ public final class ClusterAuthority implements SmartInitializingSingleton, Dispo
     }
     public Mono<Boolean> relayAuthorize(NetworkAuthority n,String secret,String instance,NetworkAuthority.Lease lease,Scheduler worker){
         return splitMode&&ready?split.relayAuthorize(secret,instance,lease):execute(()->n.authorize(secret,instance,lease),worker);
+    }
+    public Mono<List<RelayDirectory.PublicStatus>> relayStatus(NetworkAuthority n,String token,Scheduler worker){
+        return splitMode&&ready?split.relayStatus(token):execute(()->n.relayStatus(token),worker);
+    }
+    public Mono<Void> disconnectDevice(NetworkAuthority n,String token,Scheduler worker){
+        return splitMode&&ready?split.disconnectDevice(token):execute(()->{n.disconnect(token);return true;},worker).then();
     }
     public Mono<RelayDirectory.History> relayHistory(NetworkAuthority n,String token,String node,Scheduler worker){
         return splitMode&&ready?split.relayHistory(token,node):execute(()->n.relayHistory(token,node),worker);

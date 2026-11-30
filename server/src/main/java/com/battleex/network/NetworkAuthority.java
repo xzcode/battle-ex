@@ -315,6 +315,9 @@ public final class NetworkAuthority {
     public List<RelayDirectory.PublicStatus> relayStatus(String token){
         synchronized(platform){platform.authenticate(token);long now=Instant.now().getEpochSecond();return relays.status(now,reservations(null,now));}
     }
+    public List<RelayDirectory.PublicStatus> storedRelayStatus(Map<String,RelayDirectory.Live> observed,long now,Map<String,Integer> reserved){
+        return relays.storedStatus(observed,now,reserved);
+    }
     public RelayDirectory.History relayHistory(String token,String node){
         synchronized(platform){
             platform.authenticate(token);

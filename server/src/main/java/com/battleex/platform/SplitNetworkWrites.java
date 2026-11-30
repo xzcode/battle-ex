@@ -36,12 +36,19 @@ final class SplitNetworkWrites {
                     .map(probes->{if(sample!=null)probes.put(actor.session(),sample);return new RelayView(generations,live,probes);})));
     }
 
+    Mono<List<RelayDirectory.PublicStatus>> status(ClientSession s){
+        long now=Instant.now().getEpochSecond();
+        return Flux.from(store.col("relay_nodes").find(s))
+            .collectMap(d->d.getString("_id"),d->store.value(d,RelayDirectory.Live.class))
+            .flatMap(live->reservations(s,null,now).map(reserved->network.storedRelayStatus(live,now,reserved)));
+    }
+
     private Mono<Map<String,Integer>> reservations(ClientSession s,String except,long now){
         if(!network.capacityReservations())return Mono.just(Map.of());
         // Only live allocations for existing rooms count. A concurrent
         // departure can reduce demand; all increases fence the selected relay.
         var pipeline=List.of(
-            Aggregates.match(and(ne("_id",except),gt("data.leaseExpiry",now),gt("data.reservedConnections",0))),
+            Aggregates.match(and(except==null?exists("_id"):ne("_id",except),gt("data.leaseExpiry",now),gt("data.reservedConnections",0))),
             Aggregates.lookup("rooms","_id","data.view.networkId","room"),
             Aggregates.match(exists("room.0",true)),
             Aggregates.group("$data.relayNode",Accumulators.sum("reserved","$data.reservedConnections")));

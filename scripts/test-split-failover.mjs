@@ -63,6 +63,12 @@ try{
  assert.equal((await lobby(B,b)).activeRoom.id,room.id)
  await api(B,'/rooms/'+room.id+'/ready',u(b,{body:{ready:true}}))
  assert((await lobby(A,a)).activeRoom.members.find(m=>m.userId===b.user.id).ready)
+ // The scoped network projections and idempotent disconnect must use
+ // the newly elected authority, never a process-local fallback.
+ assert.deepEqual(await api(B,'/network/info',u(b)),{enabled:false,issuer:''})
+ assert.deepEqual(await api(A,'/network/relays',u(a)),[])
+ await api(B,'/network/disconnect',u(b,{method:'POST',status:204}))
+
  console.log('PASS: real MongoDB primary loss, new primary elected, acknowledged room state retained, writes resume')
  await api(A,'/logout',u(b,{method:'POST',status:204}))
  await api(B,'/lobby',u(b,{status:401}))
@@ -71,6 +77,10 @@ try{
  // Let the driver observe the vanished primary before expecting 503.
  await sleep(2500)
  await api(A,'/lobby',u(a,{status:503}))
+ await api(B,'/network/info',u(a,{status:503}))
+ await api(A,'/network/relays',u(a,{status:503}))
+ await api(B,'/network/disconnect',u(a,{method:'POST',status:503}))
+
  const readiness=await fetch(B.base+'/health/ready',{signal:AbortSignal.timeout(15000)})
  assert.equal(readiness.status,503)
  console.log('PASS: loss of majority fails closed; readiness rejects traffic')

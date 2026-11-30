@@ -246,8 +246,11 @@ public final class RelayDirectory {
     }
     List<PublicStatus> status(long now){return status(now,Map.of());}
     List<PublicStatus> status(long now,Map<String,Integer> reserved){
+        return storedStatus(live,now,reserved);
+    }
+    List<PublicStatus> storedStatus(Map<String,Live> observed,long now,Map<String,Integer> reserved){
         return nodes.values().stream().map(n->{
-            Live l=live.get(n.config().id());
+            Live l=observed.get(n.config().id());
             String state=n.legacy()?"static":l==null||l.seen()+TTL<=now?"offline":l.draining()?"draining":"online";
             return new PublicStatus(n.config().id(),n.config().region(),state,l==null?0:l.seen(),l==null?null:l.stats(),
                     n.config().maxConnections(),n.config().bytesPerSecond(),reserved.getOrDefault(n.config().id(),0));

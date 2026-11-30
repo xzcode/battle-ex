@@ -25,10 +25,8 @@ public final class NetworkApi {
 
     @GetMapping("/info")
     Mono<Map<String,Object>> info(@RequestHeader(value="Authorization",required=false)String auth) {
-        return work.state(() -> {
-            platform.authenticate(Api.bearer(auth));
-            return Map.of("enabled",authority.enabled(),"issuer",authority.issuer());
-        });
+        return work.authenticatedUser(platform,Api.bearer(auth))
+                .map(user->Map.<String,Object>of("enabled",authority.enabled(),"issuer",authority.issuer()));
     }
     @PostMapping("/device")
     Mono<NetworkAuthority.Enrollment> enroll(@RequestHeader(value="Authorization",required=false)String auth,
@@ -52,7 +50,7 @@ public final class NetworkApi {
     }
     @PostMapping("/disconnect") @ResponseStatus(HttpStatus.NO_CONTENT)
     Mono<Void> disconnect(@RequestHeader(value="Authorization",required=false)String auth) {
-        return work.stateRun(() -> authority.disconnect(Api.bearer(auth)));
+        return work.disconnectDevice(authority,Api.bearer(auth));
     }
     @PostMapping("/relay/heartbeat")
     Mono<ResponseEntity<RelayDirectory.Limits>> heartbeat(@RequestHeader(value="X-Relay-Secret",required=false)String secret,
@@ -61,7 +59,7 @@ public final class NetworkApi {
     }
     @GetMapping("/relays")
     Mono<List<RelayDirectory.PublicStatus>> relays(@RequestHeader(value="Authorization",required=false)String auth) {
-        return work.state(() -> authority.relayStatus(Api.bearer(auth)));
+        return work.relayStatus(authority,Api.bearer(auth));
     }
     @GetMapping("/relays/{node}/history")
     Mono<RelayDirectory.History> relayHistory(@RequestHeader(value="Authorization",required=false)String auth,

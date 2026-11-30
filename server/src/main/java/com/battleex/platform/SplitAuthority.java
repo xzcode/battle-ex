@@ -66,11 +66,11 @@ final class SplitAuthority implements AutoCloseable {
     private final Sinks.Many<LobbyNotice> notifications=Sinks.many().multicast().directBestEffort();
     private volatile Disposable watcher,roomWatcher,ticketWatcher;
     private final LongAdder attempts=new LongAdder(),commits=new LongAdder(),retriesCount=new LongAdder(),
-            cacheHits=new LongAdder(),fullLoads=new LongAdder(),deltaLoads=new LongAdder(),changedRows=new LongAdder(),projectedReads=new LongAdder(),scopedRoomWrites=new LongAdder(),scopedRelayWrites=new LongAdder(),leaseReads=new LongAdder(),scopedSnapshots=new LongAdder(),snapshotFallbacks=new LongAdder(),scopedAdmissions=new LongAdder(),scopedQueueWrites=new LongAdder(),activityFallbacks=new LongAdder(),scopedMatchAssignments=new LongAdder(),maintenanceRuns=new LongAdder(),maintenanceSkips=new LongAdder(),scopedAllocations=new LongAdder(),scopedRenewals=new LongAdder(),reclaimedAllocations=new LongAdder();
+            cacheHits=new LongAdder(),fullLoads=new LongAdder(),deltaLoads=new LongAdder(),changedRows=new LongAdder(),projectedReads=new LongAdder(),scopedRoomWrites=new LongAdder(),scopedRelayWrites=new LongAdder(),leaseReads=new LongAdder(),scopedSnapshots=new LongAdder(),snapshotFallbacks=new LongAdder(),scopedAdmissions=new LongAdder(),scopedQueueWrites=new LongAdder(),activityFallbacks=new LongAdder(),scopedMatchAssignments=new LongAdder(),maintenanceRuns=new LongAdder(),maintenanceSkips=new LongAdder(),scopedAllocations=new LongAdder(),scopedRenewals=new LongAdder(),reclaimedAllocations=new LongAdder(),scopedDeviceDisconnects=new LongAdder();
     ClusterAuthority.StorageMetrics metrics(){
         Cached c=cache.get();
         return new ClusterAuthority.StorageMetrics("mongo-split",c==null?0:c.version(),attempts.sum(),commits.sum(),
-                retriesCount.sum(),cacheHits.sum(),fullLoads.sum(),deltaLoads.sum(),changedRows.sum(),projectedReads.sum(),scopedRoomWrites.sum(),scopedRelayWrites.sum(),leaseReads.sum(),scopedSnapshots.sum(),snapshotFallbacks.sum(),scopedAdmissions.sum(),scopedQueueWrites.sum(),activityFallbacks.sum(),scopedMatchAssignments.sum(),maintenanceRuns.sum(),maintenanceSkips.sum(),scopedAllocations.sum(),scopedRenewals.sum(),reclaimedAllocations.sum());
+                retriesCount.sum(),cacheHits.sum(),fullLoads.sum(),deltaLoads.sum(),changedRows.sum(),projectedReads.sum(),scopedRoomWrites.sum(),scopedRelayWrites.sum(),leaseReads.sum(),scopedSnapshots.sum(),snapshotFallbacks.sum(),scopedAdmissions.sum(),scopedQueueWrites.sum(),activityFallbacks.sum(),scopedMatchAssignments.sum(),maintenanceRuns.sum(),maintenanceSkips.sum(),scopedAllocations.sum(),scopedRenewals.sum(),reclaimedAllocations.sum(),scopedDeviceDisconnects.sum());
     }
     SplitAuthority(MongoClient client,MongoDatabase db,Platform platform,NetworkAuthority network,ObjectMapper json,String fingerprint,boolean migrate){
         this.client=client;this.db=db.withReadPreference(ReadPreference.primary()).withWriteConcern(WriteConcern.MAJORITY);this.platform=platform;this.network=network;this.json=json;
@@ -111,6 +111,7 @@ final class SplitAuthority implements AutoCloseable {
                 .then().block(Duration.ofSeconds(60));
         Flux.fromIterable(List.of(
             Map.entry("matchmaking_tickets",Indexes.ascending("data.gameId","data.mode","data.region","data.queuedAt")),
+            Map.entry("matchmaking_tickets",Indexes.ascending("data.gameId","data.mode","data.region","data.queuedAt","_id")),
             Map.entry("matches",Indexes.ascending("data.players.id","data.createdAt")),
             Map.entry("ratings",Indexes.compoundIndex(Indexes.ascending("data.gameId"),Indexes.descending("data.points","data.wins"),Indexes.ascending("data.user.id"))),
 
@@ -488,6 +489,15 @@ final class SplitAuthority implements AutoCloseable {
                         return write.thenReturn(Optional.of(update.limits()));
                     })));
         }))).doOnNext(result->{if(result.isPresent())scopedRelayWrites.increment();});
+    }
+    Mono<List<RelayDirectory.PublicStatus>> relayStatus(String token){
+        return projection(token,(s,user)->networking.status(s));
+    }
+    Mono<Void> disconnectDevice(String token){
+        return scoped(transaction(s->metadata(s).then(session(s,token)).flatMap(actor->
+            Mono.from(col("network_devices").deleteOne(s,and(eq("_id",actor.user().id().toString()),
+                eq("data.session",actor.digest())))).map(r->r.getDeletedCount()))))
+            .doOnNext(scopedDeviceDisconnects::add).then();
     }
     Mono<RelayDirectory.History> relayHistory(String token,String node){
         int retention=network.historyRetention(node);

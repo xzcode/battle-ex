@@ -20,7 +20,7 @@ import static com.mongodb.client.model.Filters.*;
 
 /** Game/mode/region-local assignment, coordinated with general activity writes. */
 final class SplitMatchWorker {
-    private static final int BATCH=16, QUERY_CHUNK=256, PARTITION_CONCURRENCY=4;
+    private static final int BATCH=16, CASUAL_PAGE=2*BATCH, QUERY_CHUNK=256, PARTITION_CONCURRENCY=4;
     private static final List<String> ACTIVE=List.of("WAITING","RUNNING");
     private final SplitAuthority store;
     private final Platform platform;
@@ -75,19 +75,54 @@ final class SplitMatchWorker {
             .flatMapDelayError(p->assign(p,worker),PARTITION_CONCURRENCY,1).then();
     }
     private Mono<Batch> assign(Partition partition,Scheduler worker){
-        return store.scoped(store.transaction(s->store.metadata(s).thenMany(
-            Flux.from(store.col("matchmaking_tickets").find(s,partition.filter()).sort(Sorts.ascending("data.queuedAt","_id"))))
-            .map(d->store.value(d,Competition.Ticket.class)).collectList()
-            .flatMap(tickets->{
-                if(tickets.size()<2)return Mono.just(Batch.empty());
-                long now=Instant.now().getEpochSecond();
-                return eligible(s,partition,tickets,now).flatMap(eligible->{
-                    if(eligible.tickets().size()<2)return Mono.just(Batch.empty());
-                    return ratings(s,partition,eligible.tickets())
-                        .flatMap(ratings->Mono.fromCallable(()->plan(partition,eligible,ratings,now)).subscribeOn(worker))
-                        .flatMap(batch->commit(s,batch));
+        return store.scoped(store.transaction(s->store.metadata(s).then(Mono.defer(()->{
+            long now=Instant.now().getEpochSecond();
+            Mono<Eligible> candidates=partition.mode()==Competition.Mode.CASUAL?
+                casualPage(s,partition,now,null,new Eligible(List.of(),Map.of())):
+                Flux.from(store.col("matchmaking_tickets").find(s,partition.filter()).sort(Sorts.ascending("data.queuedAt","_id")))
+                    .map(d->store.value(d,Competition.Ticket.class)).collectList()
+                    .flatMap(tickets->eligible(s,partition,tickets,now));
+            return candidates.flatMap(eligible->{
+                if(eligible.tickets().size()<2)return Mono.just(Batch.empty());
+                return ratings(s,partition,eligible.tickets())
+                    .flatMap(ratings->Mono.fromCallable(()->plan(partition,eligible,ratings,now)).subscribeOn(worker))
+                    .flatMap(batch->commit(s,batch));
+            });
+        })))).doOnNext(batch->store.recordMatchAssignments(batch.assignments()));
+    }
+
+    // The domain orders equal-second tickets by Java UUID comparison, not
+    // by the lexical BSON _id. Inspect the complete cutoff timestamp,
+    // retaining only the best 2*BATCH eligible tickets in domain order.
+    // Unavailable accounts cannot permanently hide later eligible players.
+    private static final Comparator<Competition.Ticket> TICKET_ORDER=
+        Comparator.comparingLong(Competition.Ticket::queuedAt).thenComparing(t->t.user().id());
+    private record Cursor(long queuedAt,String id){}
+    private Mono<Eligible> casualPage(ClientSession s,Partition partition,long now,Cursor after,Eligible selected){
+        Bson filter=partition.filter();
+        if(after!=null)filter=and(filter,or(gt("data.queuedAt",after.queuedAt()),
+            and(eq("data.queuedAt",after.queuedAt()),gt("_id",after.id()))));
+        if(selected.tickets().size()==2*BATCH)filter=and(filter,lte("data.queuedAt",selected.tickets().getLast().queuedAt()));
+        return Flux.from(store.col("matchmaking_tickets").find(s,filter)
+                .sort(Sorts.ascending("data.queuedAt","_id")).limit(CASUAL_PAGE))
+            .map(d->store.value(d,Competition.Ticket.class)).collectList().flatMap(page->{
+                if(page.isEmpty())return Mono.just(selected);
+                return eligible(s,partition,page,now).flatMap(valid->{
+                    List<Competition.Ticket> best=new ArrayList<>(selected.tickets());
+                    best.addAll(valid.tickets());best.sort(TICKET_ORDER);
+                    if(best.size()>2*BATCH)best=new ArrayList<>(best.subList(0,2*BATCH));
+                    Map<UUID,Platform.Session> sessions=new HashMap<>();
+                    for(var t:best){
+                        UUID id=t.user().id();
+                        sessions.put(id,Objects.requireNonNull(valid.sessions().getOrDefault(id,selected.sessions().get(id))));
+                    }
+                    var next=new Eligible(List.copyOf(best),Map.copyOf(sessions));
+                    var last=page.getLast();
+                    if(page.size()<CASUAL_PAGE||best.size()==2*BATCH&&last.queuedAt()>best.getLast().queuedAt())
+                        return Mono.just(next);
+                    return Mono.defer(()->casualPage(s,partition,now,new Cursor(last.queuedAt(),last.user().id().toString()),next));
                 });
-            }))).doOnNext(batch->store.recordMatchAssignments(batch.assignments()));
+            });
     }
     private Mono<Eligible> eligible(ClientSession s,Partition p,List<Competition.Ticket> tickets,long now){
         // Scope all joins to this partition's candidate IDs. Chunk the $in

@@ -100,4 +100,32 @@ try{
  const sorted=[...latencies].sort((a,b)=>a-b)
  console.log(JSON.stringify({fixture:'mixed concurrent API, 8 extra accounts, 40 readiness writes',requests:sorted.length,p50Ms:Math.round(sorted[Math.floor(sorted.length*.5)]),p95Ms:Math.round(sorted[Math.floor(sorted.length*.95)]),elapsedMs:Math.round(performance.now()-before),waveMs:samples.map(Math.round),errors:0}))
  console.log('PASS: bounded concurrency and room invariants (not a scale certification)')
+ // 34 real API-enqueued accounts at one timestamp span the 32-row
+ // candidate page and 16-match processing batch. Force the equal-second
+ // cutoff to cross BSON cursor pages without violating stored invariants.
+ const pagedUsers=[...users]
+ for(let i=0;i<26;i+=4){
+  pagedUsers.push(...await Promise.all(Array.from({length:Math.min(4,26-i)},(_,j)=>account(j%2?A:B,'page'+(i+j)))))
+ }
+ for(let i=0;i<pagedUsers.length;i+=4)
+  await Promise.all(pagedUsers.slice(i,i+4).map((x,j)=>queue(j%2?A:B,x,'paged')))
+ dbRead('const q=db.matchmaking_tickets;const t=q.findOne({"data.region":"paged"});const time=Number(t.data.queuedAt);q.updateMany({"data.region":"paged"},{$set:{"data.queuedAt":time}});print("aligned");')
+ const pagedFence=version(),pagedJournal=count('outbox_events')
+ const pagedWorker=await start({BATTLE_MATCH_WORKER_ENABLED:'true',BATTLE_MATCH_PARTITIONS:'cs16:CASUAL:paged'})
+ await wait(()=>count('matchmaking_tickets')===0)
+ const signedHalves=id=>{const v=id.replaceAll('-','');return [BigInt.asIntN(64,BigInt('0x'+v.slice(0,16))),BigInt.asIntN(64,BigInt('0x'+v.slice(16)))]}
+ const compareUUID=(a,b)=>{const x=signedHalves(a),y=signedHalves(b);for(let i=0;i<2;i++){if(x[i]<y[i])return -1;if(x[i]>y[i])return 1;}return 0}
+ const ordered=pagedUsers.map(u=>u.user.id).sort(compareUUID)
+ for(let i=0;i<ordered.length;i+=2){
+  const player=pagedUsers.find(u=>u.user.id===ordered[i])
+  const match=(await lobby(A,player)).competition.match
+  assert.deepEqual(match.players.map(p=>p.id),ordered.slice(i,i+2))
+ }
+ assert.equal(version(),pagedFence,'paged worker must not advance global fence')
+ assert.equal(count('outbox_events'),pagedJournal,'paged worker must not append global journal')
+ await stop(pagedWorker.p)
+
+ assert.equal(count('matchmaking_tickets'),0)
+ console.log('PASS: indexed candidate paging preserves same-second UUID ordering across pages, assigns 34 real accounts in multiple batches and avoids the global fence')
+
 }catch(e){for(const [p,log] of logs)console.error('Fixture JVM '+p.pid+': '+log.split('\n').filter(l=>/ERROR|Exception|Caused by|Split MongoDB/.test(l)).slice(-12).join('\n'));throw e}finally{await Promise.all([...children].map(p=>stop(p)))}
