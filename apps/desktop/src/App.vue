@@ -234,7 +234,7 @@ onBeforeUnmount(()=>{clearInterval(roomListTimer);if(netPoll)clearInterval(netPo
 
 <template>
  <div v-if="!token || !lobby" class="auth-page">
-  <header class="auth-header"><div class="brand"><div class="brand-mark">B<span>×</span></div><span>Battle EX</span></div><button class="quiet" @click="toggleLanguage">{{t('language')}}</button></header>
+  <header class="auth-header"><div class="brand"><div class="brand-mark" style="background:none;border:0;padding:0;box-shadow:none"><img src="/ex-brand.png" alt="" style="width:100%;height:100%;object-fit:contain;display:block;background:none;border:0;padding:0;box-shadow:none" /></div><span>Battle EX</span></div><button class="quiet" @click="toggleLanguage">{{t('language')}}</button></header>
   <main class="auth-main">
    <div class="auth-intro"><div class="eyebrow">{{t('devBuild')}}</div><h1>Battle<br>EX<span class="accent">.</span></h1><p>{{t('tagline')}}</p>
     <div class="network-art"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span><span class="network-node node-one">A</span><span class="network-node node-two">B</span><span class="network-node node-three">C</span><span class="network-center">EX</span></div>
@@ -253,7 +253,7 @@ onBeforeUnmount(()=>{clearInterval(roomListTimer);if(netPoll)clearInterval(netPo
  </div>
  <div v-else class="shell">
   <aside class="sidebar">
-   <div class="brand"><div class="brand-mark">B<span>×</span></div><span>Battle EX</span></div>
+   <div class="brand"><div class="brand-mark" style="background:none;border:0;padding:0;box-shadow:none"><img src="/ex-brand.png" alt="" style="width:100%;height:100%;object-fit:contain;display:block;background:none;border:0;padding:0;box-shadow:none" /></div><span>Battle EX</span></div>
    <div class="side-caption">{{t('lobby')}}</div>
    <button class="side-item" :class="{selected:view==='lobby'&&filter==='all'}" @click="view='lobby';filter='all'"><span class="side-glyph" aria-hidden="true">▦</span>{{t('all')}}</button>
    <button class="side-item" :class="{selected:view==='competition'}" @click="view='competition'"><span class="side-glyph" aria-hidden="true">◎</span>{{language==='zh'?'匹配与排行':'Matchmaking'}} <span v-if="queued" class="state waiting">{{language==='zh'?'排队':'Queued'}}</span></button>

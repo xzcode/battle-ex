@@ -1,0 +1,44 @@
+{
+  "brand_version": "1.0",
+  "revision": "v1.0.0-rollout.1",
+  "repository": "xzcode/ex-brand",
+  "commit": "7086bb1e6c74a72b023703cd52630376118e7777",
+  "product": "battle-ex",
+  "native_sha256": "bac4a9a18a6ea37c2575da848e5d5e31e3e3224befbadcee6a289c4b886d4752",
+  "quality": "approved source-derived raster exports; not native HD",
+  "files": {
+    "assets/ex-brand/icon.png": {
+      "sha256": "bac4a9a18a6ea37c2575da848e5d5e31e3e3224befbadcee6a289c4b886d4752",
+      "source": "icons/battle-ex/native.png"
+    },
+    "apps/desktop/src-tauri/icons/32x32.png": {
+      "sha256": "a7bf9538706cafd266f0716410ab0c988f842e75e3e6619280bafaf586b02089",
+      "source": "icons/battle-ex/32.png"
+    },
+    "apps/desktop/src-tauri/icons/128x128.png": {
+      "sha256": "68f885a2cc88edecf152eb922f5c59d39b39af21fb9a6e0d4f774524440fcc6c",
+      "source": "icons/battle-ex/128.png"
+    },
+    "apps/desktop/src-tauri/icons/128x128@2x.png": {
+      "sha256": "ee4d97800badff7c00f9cc7f8ae010f38d76ca97929d6c046ba9754116667920",
+      "source": "icons/battle-ex/256.png"
+    },
+    "apps/desktop/src-tauri/icons/icon.ico": {
+      "sha256": "fd60309f24800b7e731093d18ed20247a63eac8a05a2e99cdb1b97c164638a23",
+      "source": "icons/battle-ex/icon.ico"
+    },
+    "apps/desktop/src-tauri/icons/icon.icns": {
+      "sha256": "48a3fcc54efb06158d0e5acd4710c5802112fb02a416f19dac935504f4a6e697",
+      "source": "icons/battle-ex/icon.icns"
+    },
+    "apps/desktop/src-tauri/icons/icon.png": {
+      "sha256": "96b3d1a29a032776f93b8918d80f761b444ce325f1e67f571b3de591943ee18b",
+      "source": "icons/battle-ex/512.png"
+    },
+    "apps/desktop/public/ex-brand.png": {
+      "sha256": "bac4a9a18a6ea37c2575da848e5d5e31e3e3224befbadcee6a289c4b886d4752",
+      "source": "icons/battle-ex/native.png"
+    }
+  },
+  "notes": "All product logos use the same locked artwork. Existing system status/notification glyphs are not product logos."
+}

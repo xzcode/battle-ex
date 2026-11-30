@@ -1,5 +1,7 @@
 # Battle EX
 
+<img src="assets/ex-brand/icon.png" width="80" height="80" alt="Battle EX logo" />
+
 A self-hostable PC game LAN multiplayer and competitive platform. Shared networking engine: [Network Core EX](https://github.com/xzcode/network-core-ex).
 
 **Status: M10 split MongoDB authority, scoped business/network queries and device lifecycle, compact paginated lobby, scoped room admission, independently paged casual worker matching and relay capacity baseline; production-scale and actual commercial-game acceptance remain open. No stable release yet.**
