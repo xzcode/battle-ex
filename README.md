@@ -2,7 +2,7 @@
 
 A self-hostable PC game LAN multiplayer and competitive platform. Shared networking engine: [Network Core EX](https://github.com/xzcode/network-core-ex).
 
-**Status: M10 split MongoDB authority, scoped business/network queries, compact paginated lobby, scoped room admission/worker queue writes and relay capacity baseline; production-scale and actual commercial-game acceptance remain open. No stable release yet.**
+**Status: M10 split MongoDB authority, scoped business/network queries, compact paginated lobby, scoped room admission, independent worker matching and relay capacity baseline; production-scale and actual commercial-game acceptance remain open. No stable release yet.**
 
 Spring Boot WebFlux / Reactor Netty / Java 21 accounts and lobby, optional reactive MongoDB account persistence,
 Vue 3 desktop UI and a Go agent/relay integrating the pinned Network Core EX
@@ -26,6 +26,8 @@ The [M10 scoped network follow-up](docs/M10_SCOPED_NETWORK.md) adds schema-3 off
 The [M10 scoped business-read follow-up](docs/M10_SCOPED_BUSINESS_READS.md) adds 17 independent business read projections and an opt-in compact lobby with server-side public-room pagination. Storage schema 3 and legacy client behavior are retained.
 
 The [M10 scoped activity-write follow-up](docs/M10_SCOPED_ACTIVITY.md) advances split storage to protocol 4: manual room creation/join and worker-mode queue ingress use account-scoped transactional fencing and unique room membership. Older split databases require the documented offline upgrade.
+
+The [M10 independent matching worker follow-up](docs/M10_SCOPED_MATCH_WORKERS.md) advances split storage to protocol 5 and assigns queued matches in independent game/mode/region transactions, with account fencing and indexed maintenance checks. Offline upgrade is required for earlier split databases.
 
 ## Product scope
 

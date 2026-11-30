@@ -105,7 +105,7 @@ function leaseOf(peer){
 }
 const previous=process.env.BATTLE_PREVIOUS_JAR||process.env.BATTLE_V2_JAR
 const previousSchema=Number(process.env.BATTLE_PREVIOUS_SCHEMA||2)
-assert([2,3].includes(previousSchema)&&previous,'pinned prior schema JAR required')
+assert([2,3,4].includes(previousSchema)&&previous,'pinned prior schema JAR required')
 const u=(user,extra={})=>({token:user.token,...extra})
 let old,A
 try{

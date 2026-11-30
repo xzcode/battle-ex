@@ -25,6 +25,7 @@ export BATTLE_SPLIT_FIXTURE_CONTAINER="$name"
 export BATTLE_MONGO_DB=battle_ex_isolated_test BATTLE_TEST_STATE_MODE=mongo-split BATTLE_STATE_MODE=mongo-split
 case "${1:-competition}" in
  competition) export BATTLE_COMPETITION_CLUSTER_TEST=true; node scripts/test-competition.mjs ;;
+ worker-ranked) export BATTLE_COMPETITION_CLUSTER_TEST=true BATTLE_COMPETITION_WORKER_TEST=true; node scripts/test-competition.mjs ;;
  community) export BATTLE_COMMUNITY_CLUSTER_TEST=true; node scripts/test-community-operations.mjs ;;
  moderation) export BATTLE_CLUSTER_TEST=true; node scripts/test-archive-moderation.mjs ;;
  migration) node scripts/test-split-migration.mjs ;;
@@ -32,13 +33,14 @@ case "${1:-competition}" in
  activity) node scripts/test-scoped-activity.mjs ;;
  relays) node scripts/test-scoped-relays.mjs ;;
  upgrade) node scripts/test-split-v2-upgrade.mjs ;;
+ upgrade-v4) BATTLE_PREVIOUS_SCHEMA=4 BATTLE_PREVIOUS_JAR="${BATTLE_V4_JAR:?previous schema-4 JAR required}" node scripts/test-split-v2-upgrade.mjs ;;
  upgrade-v3) BATTLE_PREVIOUS_SCHEMA=3 BATTLE_PREVIOUS_JAR="${BATTLE_V3_JAR:?previous schema-3 JAR required}" node scripts/test-split-v2-upgrade.mjs ;;
  *) echo "Unknown split fixture" >&2; exit 2 ;;
 esac
 docker exec "$name" mongosh --quiet --norc "$BATTLE_MONGO_DB" --eval "$(cat scripts/assert-mongo-no-class.js)"
 docker exec "$name" mongosh --quiet --norc "$BATTLE_MONGO_DB" --eval '
 const m=db.authority_meta.findOne({_id:"battle-authority-v2"});
-if(!m||m.schema!==4||db.authority_state.findOne({_id:"battle-authority-v1"}).schema!==2)throw Error("split metadata missing");
+if(!m||m.schema!==5||db.authority_state.findOne({_id:"battle-authority-v1"}).schema!==2)throw Error("split metadata missing");
 if(m.payload!==undefined)throw Error("aggregate payload in split metadata");
 print("PASS: explicit split metadata, "+db.getCollectionNames().length+" collections, commit version "+m.version);
 '

@@ -32,35 +32,59 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms))
 async function wait(fn){const end=Date.now()+25000;while(Date.now()<end){const v=await fn();if(v)return v;await sleep(150)}throw Error('worker timeout')}
 const queue=(s,x,region)=>api(s,'/competition/queue',u(x,{body:{gameId:'cs16',mode:'CASUAL',region}}))
 const account=(s,n)=>api(s,'/register',{body:{username:n+'_'+randomUUID().slice(0,8),password},status:201})
+const container=process.env.BATTLE_SPLIT_FIXTURE_CONTAINER
+assert(container&&/^battle-ex-split-[0-9]+-[0-9]+$/.test(container),'disposable split fixture required')
+const dbRead=expression=>execFileSync('docker',['exec',container,'mongosh','--quiet','--norc','battle_ex_isolated_test','--eval',expression],{encoding:'utf8',timeout:15000}).trim()
+const version=()=>dbRead('print(String(db.authority_meta.findOne({_id:"battle-authority-v2"}).version))')
+const count=(collection)=>Number(dbRead('print(String(db.getCollection('+JSON.stringify(collection)+').countDocuments({})))'))
+
 try{
  const A=await start(),B=await start()
  const a=await account(A,'asiaa'),b=await account(B,'asiab'),c=await account(A,'europea'),d=await account(B,'europeb')
  await Promise.all([queue(A,a,'asia'),queue(B,b,'asia'),queue(A,c,'europe'),queue(B,d,'europe')])
  for(const x of [a,b,c,d])assert((await lobby(A,x)).competition.ticket)
+ const assignmentFence=version(),assignmentJournal=count('outbox_events')
  const asia=await start({BATTLE_MATCH_WORKER_ENABLED:'true',BATTLE_MATCH_PARTITIONS:'cs16:CASUAL:asia'})
  const ma=await wait(async()=> (await lobby(B,a)).competition.match)
  assert.deepEqual(new Set(ma.players.map(x=>x.id)),new Set([a.user.id,b.user.id]))
  assert.equal((await lobby(B,c)).competition.match,null)
- // A second worker can claim the same partition; CAS prevents duplicate matches.
+ // An overlapping worker can claim the same partition; activity fences prevent duplicate matches.
  const spare=await start({BATTLE_MATCH_WORKER_ENABLED:'true',BATTLE_MATCH_PARTITIONS:'cs16:CASUAL:asia,cs16:CASUAL:europe'})
  const mc=await wait(async()=> (await lobby(A,c)).competition.match)
  assert.deepEqual(new Set(mc.players.map(x=>x.id)),new Set([c.user.id,d.user.id]))
  assert.equal((await lobby(A,d)).competition.match.id,mc.id)
+ assert.equal(version(),assignmentFence,'independent matching must not advance the global fence')
+ assert.equal(count('outbox_events'),assignmentJournal,'matching must not append global journal events')
+ assert.equal(count('matches'),2)
+ assert.equal(count('rooms'),2)
+ assert.equal(count('matchmaking_tickets'),0)
+ console.log('PASS: independent partition assignments atomically consume tickets and create rooms/matches without global fence or journal writes')
+
  await stop(asia.p,'SIGKILL')
  await Promise.all([api(A,'/rooms/'+ma.roomId+'/leave',u(a,{method:'POST',status:204})),api(B,'/rooms/'+mc.roomId+'/leave',u(c,{method:'POST',status:204}))])
+ const takeoverFence=version()
  await Promise.all([queue(A,a,'asia'),queue(B,b,'asia'),queue(A,c,'europe'),queue(B,d,'europe')])
  const nextA=await wait(async()=> (await lobby(A,a)).competition.match)
  const nextC=await wait(async()=> (await lobby(B,c)).competition.match)
  assert.notEqual(nextA.id,ma.id);assert.notEqual(nextC.id,mc.id)
  assert.equal((await lobby(B,b)).competition.match.id,nextA.id)
  assert.equal((await lobby(A,d)).competition.match.id,nextC.id)
+ assert.equal(version(),takeoverFence)
+ assert.equal(count('matches'),4)
+ assert.equal(count('rooms'),2)
+ assert.equal(count('matchmaking_tickets'),0)
+ for(const [player,other,old] of [[a,b,ma],[c,d,mc]]){
+  const history=await api(A,'/competition/history',u(player))
+  assert.equal(history.total,2)
+  assert(history.entries.some(m=>m.id===old.id&&m.state==='CANCELLED'))
+  assert(history.entries.some(m=>m.state==='WAITING'&&m.players.some(p=>p.id===other.user.id)))
+ }
+
  console.log('PASS: API-only nodes, game/mode/region worker isolation, overlapping worker ownership and failover')
  // A modest real concurrent workload; explicitly not a production capacity claim.
  const before=performance.now(),samples=[]
- const container=process.env.BATTLE_SPLIT_FIXTURE_CONTAINER
- assert(container&&/^battle-ex-split-[0-9]+-[0-9]+$/.test(container),'disposable split fixture required')
- const version=()=>execFileSync('docker',['exec',container,'mongosh','--quiet','--norc','battle_ex_isolated_test','--eval','print(String(db.authority_meta.findOne({_id:"battle-authority-v2"}).version))'],{encoding:'utf8',timeout:10000}).trim()
- const users=await Promise.all(Array.from({length:8},(_,i)=>account(i%2?A:B,'load'+i)))
+ const users=[]
+ for(let i=0;i<8;i+=2)users.push(...await Promise.all([account(A,'load'+i),account(B,'load'+(i+1))]))
  const rooms=await Promise.all(users.map((x,i)=>api(i%2?A:B,'/rooms',u(x,{body:{name:'Load fixture '+i,gameId:'custom',capacity:2,visibility:'PRIVATE'},status:201}))))
  const fenceBefore=version()
  for(let wave=0;wave<5;wave++){

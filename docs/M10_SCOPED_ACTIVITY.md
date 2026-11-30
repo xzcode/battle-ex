@@ -114,3 +114,7 @@ signing and licensing remain separate gates.
   concurrent host load. It is NOT marked passed. The CI matrix now runs
   separate pinned schema-2 and schema-3 upgrade jobs, plus the new scoped
   activity fixture. No actual deployment or live database migration.
+
+### Subsequent CI and protocol 5
+
+The previously pending schema-4 migration was verified by the successful [11-job schema-4 business CI run](https://github.com/xzcode/battle-ex/actions/runs/46221098942) and four jobs across both Windows workflows. The later [schema-5 independent worker upgrade](M10_SCOPED_MATCH_WORKERS.md) supersedes these deployment instructions.

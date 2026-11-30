@@ -59,8 +59,8 @@ public final class ClusterAuthority implements SmartInitializingSingleton, Dispo
         public Unavailable(){super("shared authority unavailable; retry later");}
     }
     private static final class Conflict extends RuntimeException {}
-    public record StorageMetrics(String mode,long cachedVersion,long transactionAttempts,long rowCommits,long retries,long cacheHits,long fullLoads,long deltaLoads,long changedRows,long projectedReads,long scopedRoomWrites,long scopedRelayWrites,long leaseReads,long scopedSnapshots,long snapshotFallbacks,long scopedAdmissions,long scopedQueueWrites,long activityFallbacks) {}
-    public StorageMetrics storageMetrics(){return split==null?new StorageMetrics(enabled?"mongo":"memory",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0):split.metrics();}
+    public record StorageMetrics(String mode,long cachedVersion,long transactionAttempts,long rowCommits,long retries,long cacheHits,long fullLoads,long deltaLoads,long changedRows,long projectedReads,long scopedRoomWrites,long scopedRelayWrites,long leaseReads,long scopedSnapshots,long snapshotFallbacks,long scopedAdmissions,long scopedQueueWrites,long activityFallbacks,long scopedMatchAssignments,long maintenanceRuns,long maintenanceSkips) {}
+    public StorageMetrics storageMetrics(){return split==null?new StorageMetrics(enabled?"mongo":"memory",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0):split.metrics();}
     public Mono<MatchArchive.Detail> matchDetail(Platform p,String token,UUID id,Scheduler worker){return splitMode&&ready?split.reads.matchDetail(token,id):execute(()->p.matchDetail(token,id),worker);}
     public Mono<List<MatchArchive.Live>> liveMatches(Platform p,String token,Scheduler worker){return splitMode&&ready?split.reads.liveMatches(token):execute(()->p.liveMatches(token),worker);}
     public Mono<Moderation.Page<Moderation.Report>> ownReports(Platform p,String token,int offset,int limit,Scheduler worker){return splitMode&&ready?split.reads.ownReports(token,offset,limit):execute(()->p.ownReports(token,offset,limit),worker);}
@@ -91,6 +91,15 @@ public final class ClusterAuthority implements SmartInitializingSingleton, Dispo
     public Mono<RoomDirectory.RoomView> roomJoin(Platform p,String token,UUID id,String invite,Scheduler worker){
         if(!splitMode||!ready)return execute(()->p.join(token,id,invite),worker);
         return split.roomJoin(token,id,invite).flatMap(result->result.isPresent()?Mono.just(result.get()):execute(()->p.join(token,id,invite),worker));
+    }
+    public Mono<Void> workerTick(Platform p,Set<String> partitions,Scheduler worker){
+        // Spring obtains the reactive scheduled publisher at startup, so
+        // resolve the ready split authority at each subscription.
+        return Mono.defer(()->{
+            if(splitMode&&ready&&p.workerMatchingEnabled())
+                return split.workerTick(partitions,worker,()->execute(()->{p.sweep();return Boolean.TRUE;},worker).then());
+            return execute(()->{p.workerTick(partitions);return Boolean.TRUE;},worker).then();
+        });
     }
     public Mono<Competition.View> queueWrite(Platform p,String token,String game,Competition.Mode mode,String region,boolean cancel,Scheduler worker){
         Callable<Competition.View> legacy=()->cancel?p.cancelQueue(token):p.enqueue(token,game,mode,region);
@@ -159,7 +168,7 @@ public final class ClusterAuthority implements SmartInitializingSingleton, Dispo
         if(!enabled)return;
         Platform platform=platforms.getObject();NetworkAuthority network=networks.getObject();
         fingerprint=network.configurationFingerprint()+platform.competitionFingerprint();
-        if(splitMode){split=new SplitAuthority(client,database,platform,network,json,fingerprint,migrate);split.initialize();ready=true;LOG.info("Split MongoDB authority enabled (schema 4)");return;}
+        if(splitMode){split=new SplitAuthority(client,database,platform,network,json,fingerprint,migrate);split.initialize();ready=true;LOG.info("Split MongoDB authority enabled (schema 5)");return;}
         String payload;
         synchronized(platform){payload=encode(platform,network);}
         // Startup only. An existing authority must match the exact schema and

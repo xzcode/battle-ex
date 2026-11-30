@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [competition, migration, workers, activity, community, moderation, relays, upgrade, upgrade-v3]
+        fixture: [competition, migration, workers, worker-ranked, activity, community, moderation, relays, upgrade, upgrade-v3, upgrade-v4]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,10 +50,21 @@ jobs:
       - name: Build the previous schema-3 binary
         if: matrix.fixture == 'upgrade-v3'
         run: mvn -B -ntp -f .ci-v3/server/pom.xml -DskipTests package
+      - name: Checkout pinned schema-4 baseline
+        if: matrix.fixture == 'upgrade-v4'
+        uses: actions/checkout@v4
+        with:
+          ref: c46de1994dbacc0a891f9efa52be9ed2f1155732
+          path: .ci-v4
+          persist-credentials: false
+      - name: Build the previous schema-4 binary
+        if: matrix.fixture == 'upgrade-v4'
+        run: mvn -B -ntp -f .ci-v4/server/pom.xml -DskipTests package
       - name: Replica-set transaction acceptance
         env:
           FIXTURE: ${{ matrix.fixture }}
           BATTLE_V2_JAR: ${{ github.workspace }}/.ci-v2/server/target/battle-ex-server-0.1.0-SNAPSHOT.jar
+          BATTLE_V4_JAR: ${{ github.workspace }}/.ci-v4/server/target/battle-ex-server-0.1.0-SNAPSHOT.jar
           BATTLE_V3_JAR: ${{ github.workspace }}/.ci-v3/server/target/battle-ex-server-0.1.0-SNAPSHOT.jar
         run: bash scripts/test-mongo-split.sh "$FIXTURE"
   replica-failover:

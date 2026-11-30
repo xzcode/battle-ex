@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {spawn} from 'node:child_process'
+import {spawn,execFileSync} from 'node:child_process'
 import {generateKeyPairSync,randomUUID,sign} from 'node:crypto'
 import {resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -8,12 +8,15 @@ const root=fileURLToPath(new URL('../',import.meta.url))
 const java=process.env.JAVA_HOME?resolve(process.env.JAVA_HOME,'bin/java'):'java'
 const jar=resolve(root,'server/target/battle-ex-server-0.1.0-SNAPSHOT.jar')
 const cluster=process.env.BATTLE_COMPETITION_CLUSTER_TEST==='true'
+const workerMode=process.env.BATTLE_COMPETITION_WORKER_TEST==='true'
+if(workerMode)assert(cluster&&process.env.BATTLE_TEST_STATE_MODE==='mongo-split','scoped worker competition requires the split fixture')
 if(cluster)assert(process.env.BATTLE_MONGO_URI,'isolated MongoDB required')
 const issuer=generateKeyPairSync('ed25519'),stranger=generateKeyPairSync('ed25519')
 const publicKey=issuer.publicKey.export({format:'der',type:'spki'}).subarray(-32).toString('hex')
 const processes=new Set(),sockets=new Set()
 const env={...process.env,BATTLE_BIND:'127.0.0.1',BATTLE_PORT:'0',
  BATTLE_STATE_MODE:cluster?(process.env.BATTLE_TEST_STATE_MODE||'mongo'):'memory',BATTLE_MONGO_URI:cluster?process.env.BATTLE_MONGO_URI:'',
+ ...(workerMode?{BATTLE_MATCH_SCHEDULING:'worker',BATTLE_MATCH_WORKER_ENABLED:'true',BATTLE_MATCH_PARTITIONS:'*'}:{}),
  BATTLE_COMPETITION_RESULT_ISSUER:publicKey,BATTLE_COMPETITION_RANKED_GAMES:'cs16',
  BATTLE_NETWORK_ISSUER_KEY_FILE:'',BATTLE_NETWORK_RELAY_DIRECTORY_FILE:'',BATTLE_NETWORK_RELAY_URL:'',BATTLE_NETWORK_RELAY_SECRET_FILE:''}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms))
@@ -39,6 +42,22 @@ async function api(s,path,{token,body,method=body===undefined?'GET':'POST',statu
 function report(match,outcome,winnerId,key=issuer.privateKey,overrides={}){
  const payload=Buffer.from(JSON.stringify({matchId:match.id,gameId:match.gameId,outcome,winnerId,issuedAt:Math.floor(Date.now()/1000),...overrides}))
  return {payload:payload.toString('base64url'),signature:sign(null,Buffer.concat([Buffer.from('battle-ex/competition-result/v1\0'),payload]),key).toString('base64url')}
+}
+function workerFence(){
+ if(!workerMode)return null
+ const container=process.env.BATTLE_SPLIT_FIXTURE_CONTAINER
+ assert(container&&/^battle-ex-split-[0-9]+-[0-9]+$/.test(container),'disposable worker fixture required')
+ const raw=execFileSync('docker',['exec',container,'mongosh','--quiet','--norc','battle_ex_isolated_test','--eval',
+  'print(JSON.stringify({version:String(db.authority_meta.findOne({_id:"battle-authority-v2"}).version),journal:db.outbox_events.countDocuments({}),matches:db.matches.countDocuments({}),rooms:db.rooms.countDocuments({})}))'],{encoding:'utf8',timeout:15000})
+ return JSON.parse(raw.trim())
+}
+function checkWorkerAssignment(before){
+ if(!workerMode)return
+ const after=workerFence()
+ assert.equal(after.version,before.version,'scoped ranked assignment must not advance global fence')
+ assert.equal(after.journal,before.journal,'scoped ranked assignment must not append global outbox')
+ assert.equal(after.matches,before.matches+1,'exactly one match ledger row per pair')
+ assert.equal(after.rooms,before.rooms+1,'exactly one assigned room per pair')
 }
 const password='fixture-'+randomUUID()
 async function register(server,name){return api(server,'/register',{body:{username:name+'_'+randomUUID().slice(0,8),password},status:201})}
@@ -92,9 +111,10 @@ try{
  await api(B,'/competition/queue',{token:d.token,method:'DELETE'})
  console.log('PASS: game/mode queue isolation, cancellation, concurrent private assignment, live room/ready/start and unrated completion')
  // Ranked mode is explicitly enabled for cs16 using an ephemeral test issuer.
+ const rankedFence=workerFence()
  await Promise.all([queue(A,a,'cs16','RANKED'),queue(B,b,'cs16','RANKED')])
- const ranked=(await lobby(A,a)).competition.match
- assert.equal(ranked.mode,'RANKED')
+ const ranked=await until(async()=> (await lobby(A,a)).competition.match,'ranked assignment')
+ assert.equal(ranked.mode,'RANKED');checkWorkerAssignment(rankedFence)
  const early=report(ranked,'WIN',a.user.id)
  await api(A,'/competition/trusted-result',{body:early,status:409})
  const rankedHost=await startMatch(A,B,a,b,ranked)
@@ -115,8 +135,10 @@ try{
  assert.equal((await api(A,'/competition/leaderboard/cs16?offset=1&limit=1',{token:c.token})).entries[0].rank,2)
  console.log('PASS: signed result authentication, roster/timestamp/state checks, pending results, concurrent idempotent settlement and Elo')
  // Second ranked assignment uses the new rating and handles draw correctly.
+ const rematchFence=workerFence()
  await Promise.all([queue(A,a,'cs16','RANKED'),queue(B,b,'cs16','RANKED')])
- const rematch=(await lobby(B,b)).competition.match
+ const rematch=await until(async()=> (await lobby(B,b)).competition.match,'ranked rematch')
+ checkWorkerAssignment(rematchFence)
  await startMatch(A,B,a,b,rematch)
  const draw=await api(B,'/competition/trusted-result',{body:report(rematch,'DRAW',null)})
  assert.equal(draw.state,'RATED');assert.equal((await lobby(A,a)).activeRoom,null)
@@ -125,7 +147,7 @@ try{
  assert.equal(board.entries.reduce((n,r)=>n+r.rating.points,0),3000)
  // A waiting assignment is cancelled for BOTH users on member leave.
  await Promise.all([queue(A,a,'custom'),queue(B,b,'custom')])
- const waiting=(await lobby(A,a)).competition.match
+ const waiting=await until(async()=> (await lobby(A,a)).competition.match,'waiting assignment')
  await api(B,'/rooms/'+waiting.roomId+'/leave',{token:b.token,method:'POST',status:204})
  assert.equal((await lobby(A,a)).activeRoom,null);assert.equal((await lobby(B,b)).competition.match,null)
  assert((await api(A,'/competition/history',{token:a.token})).entries.some(m=>m.id===waiting.id&&m.state==='CANCELLED'))
@@ -146,5 +168,49 @@ try{
   assert.equal((await lobby(A,d)).competition.ticket.gameId,'warcraft3')
   console.log('PASS: MongoDB competition state and ratings survive cross-instance JVM failure and full restart')
  }
- console.log('M5 COMPETITION INTEGRATION PASS')
+ if(workerMode){
+  // Both API/worker paths have already been exercised. Create a real
+  // pending result and use an OFFLINE, disposable fixture clock shift to
+  // exercise the indexed maintenance-due path without a ten-minute sleep.
+  const before=workerFence()
+  await Promise.all([queue(A,a,'cs16','RANKED'),queue(B,b,'cs16','RANKED')])
+  const pending=await until(async()=> (await lobby(A,a)).competition.match,'maintenance match')
+  checkWorkerAssignment(before)
+  const host=await startMatch(A,B,a,b,pending)
+  await api(A,'/rooms/'+pending.roomId+'/finish',{token:host.token,method:'POST'})
+  assert.equal((await lobby(A,a)).competition.awaitingResult.id,pending.id)
+  assert((await lobby(A,d)).competition.ticket)
+  await stop(A.p)
+  const container=process.env.BATTLE_SPLIT_FIXTURE_CONTAINER
+  assert(container&&/^battle-ex-split-[0-9]+-[0-9]+$/.test(container))
+  // All fixture JVMs are stopped. Only these two committed test rows
+  // are backdated; the worker performs the actual domain cleanup.
+  const patch=`
+   const match=db.matches.findOne({_id:${JSON.stringify(pending.id)}});
+   if(!match||match.data.state!=="AWAITING_RESULT")throw Error("pending fixture missing");
+   const shift=Number(match.data.resultDeadline)-Math.floor(Date.now()/1000)+5;
+   const changed={};
+   for(const field of ["createdAt","startedAt","endedAt","resultDeadline"])changed["data."+field]=NumberLong(String(Number(match.data[field])-shift));
+   if(db.matches.updateOne({_id:match._id},{$set:changed}).modifiedCount!==1)throw Error("pending fixture clock shift failed");
+   const session=db.sessions.findOne({_id:${JSON.stringify(d.user.id)}});
+   if(!session||typeof session.data.expiresAt!=="string")throw Error("unexpected test session schema");
+   const expired=new Date(Date.now()-60000);
+   if(db.sessions.updateOne({_id:session._id},{$set:{"data.expiresAt":expired.toISOString(),expiresEpoch:NumberLong(String(expired.getTime()))}}).modifiedCount!==1)throw Error("session fixture clock shift failed");
+   print("offline fixture clocks shifted");
+  `;
+  execFileSync('docker',['exec',container,'mongosh','--quiet','--norc','battle_ex_isolated_test','--eval',patch],{encoding:'utf8',timeout:15000})
+  const expiredFence=workerFence()
+  A=await start();B=A
+  await until(async()=>{
+   const history=await api(A,'/competition/history',{token:a.token})
+   return history.entries.some(m=>m.id===pending.id&&m.state==='NO_RESULT')
+  },'indexed worker result expiry')
+  await api(A,'/lobby',{token:d.token,status:401})
+  await until(()=>Number(execFileSync('docker',['exec',container,'mongosh','--quiet','--norc','battle_ex_isolated_test','--eval',
+   'print(String(db.matchmaking_tickets.countDocuments({_id:'+JSON.stringify(d.user.id)+'})))'],{encoding:'utf8',timeout:15000}).trim())===0,'expired ticket cleanup')
+  assert(BigInt(workerFence().version)>BigInt(expiredFence.version))
+  assert.deepEqual((await api(A,'/competition/leaderboard/cs16',{token:a.token})).entries,board.entries)
+  console.log('PASS: indexed due detection triggers real pending-result and expired-session cleanup, without changing Elo')
+ }
+ console.log(workerMode?'SCOPED RANKED WORKER INTEGRATION PASS':'M5 COMPETITION INTEGRATION PASS')
 } finally {for(const ws of sockets)ws.close();await Promise.all([...processes].map(p=>stop(p)))}
