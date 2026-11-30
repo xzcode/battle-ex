@@ -91,6 +91,13 @@ final class SplitSchema {
         JsonNode node=json.valueToTree(value);checkKeys(node);
         return new Document("_id",id).append("data",bson(node));
     }
+    Document deviceRow(String id,com.battleex.network.NetworkAuthority.Device value){
+        if(!id.equals(value.userId().toString())||value.identity()==null||value.wireguard()==null||
+                !value.identity().matches("[a-f0-9]{64}")||!value.wireguard().matches("[a-f0-9]{64}")||
+                value.identity().equals(value.wireguard())||value.identity().equals("0".repeat(64))||value.wireguard().equals("0".repeat(64)))
+            throw new IllegalStateException("invalid persisted device keys");
+        return entityRow(id,value).append("deviceKeys",List.of(value.identity(),value.wireguard()));
+    }
     Document metricRow(String node,com.battleex.network.RelayDirectory.Minute value){
         return entityRow(node+":"+value.minute(),value).append("node",node).append("minute",value.minute());
     }
@@ -105,7 +112,9 @@ final class SplitSchema {
             JsonNode part=at(tree,s.path());
             if(s.identity().length==0){
                 if(!part.isObject())throw new IllegalArgumentException("invalid map "+s.path());
-                part.fields().forEachRemaining(e->add(rows,s.collection(),e.getKey(),new Document("_id",e.getKey()).append("data",bson(e.getValue()))));
+                part.fields().forEachRemaining(e->add(rows,s.collection(),e.getKey(),
+                    s.collection().equals("network_devices")?deviceRow(e.getKey(),json.convertValue(e.getValue(),com.battleex.network.NetworkAuthority.Device.class)):
+                        new Document("_id",e.getKey()).append("data",bson(e.getValue()))));
             }else{
                 if(!part.isArray())throw new IllegalArgumentException("invalid list "+s.path());
                 long ordinal=0;

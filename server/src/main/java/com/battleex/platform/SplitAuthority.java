@@ -39,7 +39,7 @@ import static com.mongodb.client.model.Filters.*;
 final class SplitAuthority implements AutoCloseable {
     private static final String ID="battle-authority-v2",LEGACY="battle-authority-v1";
     private static final String META="authority_meta",JOURNAL="outbox_events";
-    private static final int SCHEMA=6,MAX_DELTA=4096;
+    private static final int SCHEMA=7,MAX_DELTA=4096;
     private static final Set<String> INDEPENDENT=Set.of("rooms","relay_nodes","relay_generations","network_devices","relay_samples","matchmaking_tickets","network_allocations","network_revisions","network_quarantine");
     private static final String METRICS="relay_metrics";
     private static final Duration TIMEOUT=Duration.ofSeconds(12);
@@ -66,11 +66,11 @@ final class SplitAuthority implements AutoCloseable {
     private final Sinks.Many<LobbyNotice> notifications=Sinks.many().multicast().directBestEffort();
     private volatile Disposable watcher,roomWatcher,ticketWatcher;
     private final LongAdder attempts=new LongAdder(),commits=new LongAdder(),retriesCount=new LongAdder(),
-            cacheHits=new LongAdder(),fullLoads=new LongAdder(),deltaLoads=new LongAdder(),changedRows=new LongAdder(),projectedReads=new LongAdder(),scopedRoomWrites=new LongAdder(),scopedRelayWrites=new LongAdder(),leaseReads=new LongAdder(),scopedSnapshots=new LongAdder(),snapshotFallbacks=new LongAdder(),scopedAdmissions=new LongAdder(),scopedQueueWrites=new LongAdder(),activityFallbacks=new LongAdder(),scopedMatchAssignments=new LongAdder(),maintenanceRuns=new LongAdder(),maintenanceSkips=new LongAdder(),scopedAllocations=new LongAdder(),scopedRenewals=new LongAdder(),reclaimedAllocations=new LongAdder(),scopedDeviceDisconnects=new LongAdder();
+            cacheHits=new LongAdder(),fullLoads=new LongAdder(),deltaLoads=new LongAdder(),changedRows=new LongAdder(),projectedReads=new LongAdder(),scopedRoomWrites=new LongAdder(),scopedRelayWrites=new LongAdder(),leaseReads=new LongAdder(),scopedSnapshots=new LongAdder(),snapshotFallbacks=new LongAdder(),scopedAdmissions=new LongAdder(),scopedQueueWrites=new LongAdder(),activityFallbacks=new LongAdder(),scopedMatchAssignments=new LongAdder(),maintenanceRuns=new LongAdder(),maintenanceSkips=new LongAdder(),scopedAllocations=new LongAdder(),scopedRenewals=new LongAdder(),reclaimedAllocations=new LongAdder(),scopedDeviceDisconnects=new LongAdder(),scopedDeviceEnrollments=new LongAdder();
     ClusterAuthority.StorageMetrics metrics(){
         Cached c=cache.get();
         return new ClusterAuthority.StorageMetrics("mongo-split",c==null?0:c.version(),attempts.sum(),commits.sum(),
-                retriesCount.sum(),cacheHits.sum(),fullLoads.sum(),deltaLoads.sum(),changedRows.sum(),projectedReads.sum(),scopedRoomWrites.sum(),scopedRelayWrites.sum(),leaseReads.sum(),scopedSnapshots.sum(),snapshotFallbacks.sum(),scopedAdmissions.sum(),scopedQueueWrites.sum(),activityFallbacks.sum(),scopedMatchAssignments.sum(),maintenanceRuns.sum(),maintenanceSkips.sum(),scopedAllocations.sum(),scopedRenewals.sum(),reclaimedAllocations.sum(),scopedDeviceDisconnects.sum());
+                retriesCount.sum(),cacheHits.sum(),fullLoads.sum(),deltaLoads.sum(),changedRows.sum(),projectedReads.sum(),scopedRoomWrites.sum(),scopedRelayWrites.sum(),leaseReads.sum(),scopedSnapshots.sum(),snapshotFallbacks.sum(),scopedAdmissions.sum(),scopedQueueWrites.sum(),activityFallbacks.sum(),scopedMatchAssignments.sum(),maintenanceRuns.sum(),maintenanceSkips.sum(),scopedAllocations.sum(),scopedRenewals.sum(),reclaimedAllocations.sum(),scopedDeviceDisconnects.sum(),scopedDeviceEnrollments.sum());
     }
     SplitAuthority(MongoClient client,MongoDatabase db,Platform platform,NetworkAuthority network,ObjectMapper json,String fingerprint,boolean migrate){
         this.client=client;this.db=db.withReadPreference(ReadPreference.primary()).withWriteConcern(WriteConcern.MAJORITY);this.platform=platform;this.network=network;this.json=json;
@@ -158,6 +158,10 @@ final class SplitAuthority implements AutoCloseable {
             .then().block(Duration.ofSeconds(60));
         done(col("rooms").createIndex(Indexes.ascending("data.view.members.userId"),
                 new IndexOptions().unique(true).name("unique_active_room_member"))).block(Duration.ofSeconds(60));
+        // One multikey index covers BOTH cryptographic key types. Sparse
+        // allows the explicitly stopped old schema to be backfilled first.
+        done(col("network_devices").createIndex(Indexes.ascending("deviceKeys"),
+                new IndexOptions().unique(true).sparse(true).name("unique_device_key_across_types"))).block(Duration.ofSeconds(60));
         done(col(JOURNAL).createIndex(Indexes.ascending("createdAt"),new IndexOptions().expireAfter(24L,TimeUnit.HOURS))).block(Duration.ofSeconds(30));
         Cached initial=retries(transaction(s->Mono.from(col(META).find(s,eq("_id",ID)).first())
             .map(Optional::of).defaultIfEmpty(Optional.empty()).flatMap(found->{
@@ -166,6 +170,7 @@ final class SplitAuthority implements AutoCloseable {
             })).onErrorResume(MongoWriteException.class,e->e.getError().getCategory()==ErrorCategory.DUPLICATE_KEY?Mono.error(new Conflict()):Mono.error(e)))
                 .block(Duration.ofSeconds(120));
         if(initial==null)throw new IllegalStateException("split authority missing");
+        verifyDeviceKeys(initial.state().rows());
         var activeRows=new TreeMap<>(initial.state().rows());activeRows.keySet().removeIf(k->METRICS.equals(k.collection()));
         Cached active=new Cached(initial.version(),new SplitSchema.State(initial.state().revision(),initial.state().nextGeneration(),
                 initial.state().lastHistoryPrune(),Collections.unmodifiableMap(activeRows)));
@@ -199,7 +204,7 @@ final class SplitAuthority implements AutoCloseable {
 
     }
     private Mono<Cached> upgradeOrLoad(ClientSession session,Document m){
-        if(Set.of(2,3,4,5).contains(m.getInteger("schema"))&&fingerprint.equals(m.getString("configuration"))){
+        if(Set.of(2,3,4,5,6).contains(m.getInteger("schema"))&&fingerprint.equals(m.getString("configuration"))){
             int previousSchema=m.getInteger("schema");
             if(!migrate)return Mono.error(new IllegalStateException("schema "+previousSchema+" authority present; explicit offline migration required"));
             long before=number(m,"version");
@@ -209,12 +214,30 @@ final class SplitAuthority implements AutoCloseable {
             return full(session,upgraded).flatMap(c->{
                 // Validate the old stored rows before advancing the fence.
                 synchronized(platform){restore(c.state());}
-                return Mono.from(col(META).replaceOne(session,and(eq("_id",ID),eq("schema",previousSchema),eq("version",before),
-                        eq("configuration",fingerprint)),upgraded))
-                        .flatMap(r->r.getMatchedCount()==1?Mono.just(c):Mono.error(new Conflict()));
+                Map<SplitSchema.Key,Document> rows=new TreeMap<>(c.state().rows()),backfill=new TreeMap<>();
+                for(var e:c.state().rows().entrySet())if(e.getKey().collection().equals("network_devices")){
+                    var d=schema.deviceRow(e.getKey().id(),value(e.getValue(),NetworkAuthority.Device.class));
+                    // Keep existing numeric BSON representation and independent counters.
+                    d=new Document(e.getValue()).append("deviceKeys",d.get("deviceKeys"));
+                    rows.put(e.getKey(),d);backfill.put(e.getKey(),d);
+                }
+                verifyDeviceKeys(rows);
+                var next=new Cached(c.version(),state(upgraded,rows));
+                return writeRows(session,backfill,Set.of()).then(Mono.from(col(META).replaceOne(session,and(eq("_id",ID),eq("schema",previousSchema),eq("version",before),
+                        eq("configuration",fingerprint)),upgraded)))
+                        .flatMap(r->r.getMatchedCount()==1?Mono.just(next):Mono.error(new Conflict()));
             });
         }
         return load(session,m);
+    }
+    private void verifyDeviceKeys(Map<SplitSchema.Key,Document> rows){
+        Set<String> keys=new HashSet<>();
+        for(var e:rows.entrySet())if(e.getKey().collection().equals("network_devices")){
+            var canonical=schema.deviceRow(e.getKey().id(),value(e.getValue(),NetworkAuthority.Device.class));
+            var expected=canonical.getList("deviceKeys",String.class);
+            if(!expected.equals(e.getValue().get("deviceKeys"))||!keys.add(expected.getFirst())||!keys.add(expected.getLast()))
+                throw new IllegalStateException("invalid or duplicate persisted device key claims");
+        }
     }
     private void notifyRoom(RoomDirectory.RoomView room){
         var members=new HashSet<UUID>();room.members().forEach(m->members.add(m.userId()));
@@ -352,6 +375,7 @@ final class SplitAuthority implements AutoCloseable {
     }
     Document roomRow(RoomDirectory.StoredRoom room){return schema.roomRow(room);}
     Document entityRow(String id,Object value){return schema.entityRow(id,value);}
+    Document deviceRow(String id,NetworkAuthority.Device value){return schema.deviceRow(id,value);}
     private Mono<Void> guardActivities(ClientSession s,Cached before,Decision<?> next){
         Set<String> ids=SplitActivityWrites.affectedAccounts(before.state().rows(),next.upserts(),next.deletes());
         return Flux.fromIterable(ids).buffer(256).concatMap(batch->done(col("sessions").updateMany(s,
@@ -492,6 +516,9 @@ final class SplitAuthority implements AutoCloseable {
     }
     Mono<List<RelayDirectory.PublicStatus>> relayStatus(String token){
         return projection(token,(s,user)->networking.status(s));
+    }
+    Mono<NetworkAuthority.Enrollment> enrollDevice(String token,NetworkAuthority.DeviceRequest req,Scheduler worker){
+        return networking.enroll(token,req,worker).doOnNext(result->scopedDeviceEnrollments.increment());
     }
     Mono<Void> disconnectDevice(String token){
         return scoped(transaction(s->metadata(s).then(session(s,token)).flatMap(actor->

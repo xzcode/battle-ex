@@ -88,18 +88,68 @@ public final class Competition {
     public Pair nextPair(long now){return nextPair(now,Set.of());}
     public Pair nextPair(long now,Set<String> partitions){
         var ordered=tickets.values().stream().filter(t->partitions.isEmpty()||partitions.contains(t.partition())).sorted(ORDER).toList();
-        for(int i=0;i<ordered.size();i++){
-            Ticket a=ordered.get(i);
-            for(int j=i+1;j<ordered.size();j++){
-                Ticket b=ordered.get(j);
-                if(a.mode()!=b.mode()||!a.gameId().equals(b.gameId())||!a.region().equals(b.region()))continue;
-                if(a.mode()==Mode.RANKED){
-                    long gap=Math.abs(points(a.gameId(),a.user().id())-points(b.gameId(),b.user().id()));
-                    if(gap>Math.min(window(now,a),window(now,b)))continue;
-                }
-                return new Pair(a,b);
+        Map<String,List<Ticket>> groups=new LinkedHashMap<>();
+        for(Ticket t:ordered)groups.computeIfAbsent(t.partition(),k->new ArrayList<>()).add(t);
+        Pair best=null;
+        for(var group:groups.values()){
+            if(group.size()<2)continue;
+            Pair candidate=group.getFirst().mode()==Mode.RANKED?rankedPair(group,now):new Pair(group.get(0),group.get(1));
+            if(candidate!=null&&(best==null||ORDER.compare(candidate.first(),best.first())<0))best=candidate;
+        }
+        return best;
+    }
+
+    /** Ordered sweep with range-minimum index over compressed Elo values.
+     * A later ticket's acceptance window is no larger than any earlier
+     * ticket's window. Query the earliest compatible older ticket for
+     * each later ticket, then choose the lexicographically first pair.
+     * O(n log n) time and O(n) memory, preserving the old nested loop.
+     */
+    private Pair rankedPair(List<Ticket> ordered,long now){
+        int n=ordered.size();
+        long[] score=new long[n],windows=new long[n];
+        for(int i=0;i<n;i++){
+            Ticket t=ordered.get(i);score[i]=points(t.gameId(),t.user().id());windows[i]=window(now,t);
+        }
+        long[] coordinates=Arrays.stream(score).sorted().distinct().toArray();
+        // Preserve the original behavior even for pathological imported
+        // numeric data where the old signed-long arithmetic overflows.
+        if(coordinates[0]<0&&coordinates[coordinates.length-1]>Long.MAX_VALUE+coordinates[0])
+            return rankedPairReference(ordered,score,windows);
+        for(int i=0;i<n;i++)if(windows[i]<0||i>0&&windows[i]>windows[i-1])
+            return rankedPairReference(ordered,score,windows);
+        int size=1;while(size<coordinates.length)size*=2;
+        int[] tree=new int[2*size];Arrays.fill(tree,n);
+        int first=n,second=n;
+        for(int j=0;j<n;j++){
+            long w=windows[j],p=score[j];
+            long low=p<Long.MIN_VALUE+w?Long.MIN_VALUE:p-w;
+            long high=p>Long.MAX_VALUE-w?Long.MAX_VALUE:p+w;
+            int l=lowerBound(coordinates,low)+size,r=upperBound(coordinates,high)+size,earliest=n;
+            while(l<r){
+                if((l&1)!=0)earliest=Math.min(earliest,tree[l++]);
+                if((r&1)!=0)earliest=Math.min(earliest,tree[--r]);
+                l/=2;r/=2;
+            }
+            if(earliest<first){first=earliest;second=j;}
+            if(first==0)break; // First compatible partner for the oldest.
+            int node=Arrays.binarySearch(coordinates,p)+size;
+            if(tree[node]==n){
+                tree[node]=j;
+                for(node/=2;node>0;node/=2)tree[node]=Math.min(tree[node*2],tree[node*2+1]);
             }
         }
+        return first==n?null:new Pair(ordered.get(first),ordered.get(second));
+    }
+    private static int lowerBound(long[] values,long target){
+        int l=0,r=values.length;while(l<r){int m=l+(r-l)/2;if(values[m]<target)l=m+1;else r=m;}return l;
+    }
+    private static int upperBound(long[] values,long target){
+        int l=0,r=values.length;while(l<r){int m=l+(r-l)/2;if(values[m]<=target)l=m+1;else r=m;}return l;
+    }
+    private static Pair rankedPairReference(List<Ticket> ordered,long[] score,long[] windows){
+        for(int i=0;i<ordered.size();i++)for(int j=i+1;j<ordered.size();j++)
+            if(Math.abs(score[i]-score[j])<=Math.min(windows[i],windows[j]))return new Pair(ordered.get(i),ordered.get(j));
         return null;
     }
     public Match assign(Pair pair,UUID room,long now){

@@ -2,7 +2,7 @@
 
 A self-hostable PC game LAN multiplayer and competitive platform. Shared networking engine: [Network Core EX](https://github.com/xzcode/network-core-ex).
 
-**Status: M10 split MongoDB authority, scoped business/network queries and device disconnect, compact paginated lobby, scoped room admission, independently paged casual worker matching and relay capacity baseline; production-scale and actual commercial-game acceptance remain open. No stable release yet.**
+**Status: M10 split MongoDB authority, scoped business/network queries and device lifecycle, compact paginated lobby, scoped room admission, independently paged casual worker matching and relay capacity baseline; production-scale and actual commercial-game acceptance remain open. No stable release yet.**
 
 Spring Boot WebFlux / Reactor Netty / Java 21 accounts and lobby, optional reactive MongoDB account persistence,
 Vue 3 desktop UI and a Go agent/relay integrating the pinned Network Core EX
@@ -32,6 +32,8 @@ The [M10 independent matching worker follow-up](docs/M10_SCOPED_MATCH_WORKERS.md
 The [M10 scoped network-write follow-up](docs/M10_SCOPED_NETWORK_WRITES.md) advances split storage to protocol 6 with block-probed unique subnets, relay-local reservation fencing, room-local signed lease issuance and scheduled quarantine reclamation. Older split databases require the documented offline upgrade.
 
 The [M10 device disconnect and casual queue paging follow-up](docs/M10_SCOPED_DEVICE_AND_CASUAL_PAGING.md) keeps schema 6, projects authenticated network info and relay status directly from committed rows, deletes only the current session device on disconnect, and uses indexed candidate pages for casual matching while retaining the original ordering and batch semantics.
+
+The [M10 device key ownership and ranked selection follow-up](docs/M10_SCOPED_DEVICE_AND_RANKED_INDEX.md) advances split storage to schema 7, uses one database-enforced cross-type public-key ownership index, independently enrolls authenticated devices, and replaces the ranked quadratic pair scan with an ordered Elo range-minimum index. Existing schema-6 databases require explicit offline migration.
 
 ## Product scope
 

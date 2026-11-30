@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [competition, migration, workers, worker-ranked, activity, community, moderation, relays, lease-renew, upgrade, upgrade-v3, upgrade-v4, upgrade-v5]
+        fixture: [competition, migration, workers, worker-ranked, activity, community, moderation, relays, devices, lease-renew, upgrade, upgrade-v3, upgrade-v4, upgrade-v5, upgrade-v6]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,10 +70,21 @@ jobs:
       - name: Build the previous schema-5 binary
         if: matrix.fixture == 'upgrade-v5'
         run: mvn -B -ntp -f .ci-v5/server/pom.xml -DskipTests package
+      - name: Checkout pinned schema-6 baseline
+        if: matrix.fixture == 'upgrade-v6'
+        uses: actions/checkout@v4
+        with:
+          ref: 86b2b7ea6e5473b4cb7c076310c562c7cd403e1d
+          path: .ci-v6
+          persist-credentials: false
+      - name: Build the previous schema-6 binary
+        if: matrix.fixture == 'upgrade-v6'
+        run: mvn -B -ntp -f .ci-v6/server/pom.xml -DskipTests package
       - name: Replica-set transaction acceptance
         env:
           FIXTURE: ${{ matrix.fixture }}
           BATTLE_V2_JAR: ${{ github.workspace }}/.ci-v2/server/target/battle-ex-server-0.1.0-SNAPSHOT.jar
+          BATTLE_V6_JAR: ${{ github.workspace }}/.ci-v6/server/target/battle-ex-server-0.1.0-SNAPSHOT.jar
           BATTLE_V5_JAR: ${{ github.workspace }}/.ci-v5/server/target/battle-ex-server-0.1.0-SNAPSHOT.jar
           BATTLE_V4_JAR: ${{ github.workspace }}/.ci-v4/server/target/battle-ex-server-0.1.0-SNAPSHOT.jar
           BATTLE_V3_JAR: ${{ github.workspace }}/.ci-v3/server/target/battle-ex-server-0.1.0-SNAPSHOT.jar

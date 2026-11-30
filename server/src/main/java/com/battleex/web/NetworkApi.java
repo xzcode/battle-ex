@@ -31,7 +31,7 @@ public final class NetworkApi {
     @PostMapping("/device")
     Mono<NetworkAuthority.Enrollment> enroll(@RequestHeader(value="Authorization",required=false)String auth,
             @RequestBody NetworkAuthority.DeviceRequest req) {
-        return work.state(() -> authority.enroll(Api.bearer(auth),req));
+        return work.enrollDevice(authority,Api.bearer(auth),req);
     }
     public record SnapshotRequest(String nonce, Map<String,Integer> relayMeasurements) {}
     @PostMapping("/snapshot")

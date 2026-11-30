@@ -1,5 +1,7 @@
 # M10 — scoped device disconnect, network status and casual candidate paging
 
+Superseded for deployment by [schema-7 device key ownership and ranked selection](M10_SCOPED_DEVICE_AND_RANKED_INDEX.md). The schema-6 behavior below is the historical baseline.
+
 The exact schema-6 baseline a9a9fbd4a33de4df66acdd0a517730745ba94d3c passed
 [platform business acceptance](https://github.com/xzcode/battle-ex/actions/runs/46331475246),
 [Windows desktop/installer acceptance](https://github.com/xzcode/battle-ex/actions/runs/46331475226)

@@ -142,15 +142,9 @@ public final class NetworkAuthority {
             var ctx=platform.networkContext(token);
             long now=Instant.now().getEpochSecond();
             prune(now);
-            if(req==null||!key(req.identityKey())||!key(req.wireguardKey())
-                    ||req.identityKey().equals(req.wireguardKey())||req.proof()==null)
-                throw new IllegalArgumentException("invalid device public keys");
-            byte[] message=("battle-ex/device/v1\0"+ctx.sessionDigest()+"\n"+req.identityKey()+"\n"+req.wireguardKey()).getBytes(StandardCharsets.UTF_8);
-            if(!verify(req.identityKey(),message,decodeSignature(req.proof())))throw new SecurityException("device possession proof failed");
+            validateEnrollmentProof(ctx.sessionDigest(),req);
             Device prior=devices.get(ctx.user().id());
-            if(prior!=null && prior.session().equals(ctx.sessionDigest()) &&
-                    (!prior.identity().equals(req.identityKey())||!prior.wireguard().equals(req.wireguardKey())))
-                throw new IllegalStateException("a different device is already enrolled for this session");
+            validateEnrollmentReplacement(ctx.sessionDigest(),req,prior);
             for(Device d:devices.values())if(!d.userId().equals(ctx.user().id()) &&
                     (d.identity().equals(req.identityKey())||d.wireguard().equals(req.wireguardKey())||d.identity().equals(req.wireguardKey())||d.wireguard().equals(req.identityKey())))
                 throw new SecurityException("device key already belongs to another session");
@@ -158,6 +152,21 @@ public final class NetworkAuthority {
             return new Enrollment(req.identityKey(),req.wireguardKey(),issuer);
         }
     }
+    /** Pure checks shared by the legacy and independent device transactions. */
+    public void validateEnrollmentProof(String sessionDigest,DeviceRequest req){
+        requireEnabled();
+        if(req==null||!key(req.identityKey())||!key(req.wireguardKey())
+                ||req.identityKey().equals(req.wireguardKey())||req.proof()==null)
+            throw new IllegalArgumentException("invalid device public keys");
+        byte[] message=("battle-ex/device/v1\0"+sessionDigest+"\n"+req.identityKey()+"\n"+req.wireguardKey()).getBytes(StandardCharsets.UTF_8);
+        if(!verify(req.identityKey(),message,decodeSignature(req.proof())))throw new SecurityException("device possession proof failed");
+    }
+    public void validateEnrollmentReplacement(String sessionDigest,DeviceRequest req,Device prior){
+        if(prior!=null&&prior.session().equals(sessionDigest)&&
+                (!prior.identity().equals(req.identityKey())||!prior.wireguard().equals(req.wireguardKey())))
+            throw new IllegalStateException("a different device is already enrolled for this session");
+    }
+    public Enrollment enrolled(DeviceRequest req){return new Enrollment(req.identityKey(),req.wireguardKey(),issuer);}
     public SignedSnapshot snapshot(String token,String nonce,Map<String,Integer> measurements){
         if(nonce==null||!nonce.matches("[a-f0-9]{64}"))throw new IllegalArgumentException("invalid snapshot nonce");
         synchronized(platform){

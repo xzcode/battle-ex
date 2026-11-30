@@ -105,7 +105,7 @@ function leaseOf(peer){
 }
 const previous=process.env.BATTLE_PREVIOUS_JAR||process.env.BATTLE_V2_JAR
 const previousSchema=Number(process.env.BATTLE_PREVIOUS_SCHEMA||2)
-assert([2,3,4,5].includes(previousSchema)&&previous,'pinned prior schema JAR required')
+assert([2,3,4,5,6].includes(previousSchema)&&previous,'pinned prior schema JAR required')
 const u=(user,extra={})=>({token:user.token,...extra})
 let old,A
 try{
@@ -128,6 +128,12 @@ try{
  await stop(old.p)
  await assert.rejects(start(),new RegExp("schema "+previousSchema+" authority present; explicit offline migration required"))
  A=await start({BATTLE_MONGO_MIGRATE_LEGACY:'true'})
+ const container=process.env.BATTLE_SPLIT_FIXTURE_CONTAINER
+ assert(container&&/^battle-ex-split-[0-9]+-[0-9]+$/.test(container))
+ const migrated=execFileSync('docker',['exec',container,'mongosh','--quiet','--norc','battle_ex_isolated_test','--eval',
+  'print(String(db.network_devices.countDocuments({$expr:{$eq:["$deviceKeys",["$data.identity","$data.wireguard"]]}})))'],{encoding:'utf8',timeout:15000}).trim()
+ assert.equal(migrated,'2','offline upgrade must backfill both existing device rows before enrollment')
+
  assert.equal((await api(A,'/lobby',u(b))).activeRoom.id,room.id)
  assert.deepEqual(await api(A,'/rooms/'+room.id+'/invitation',u(a)),invite)
  const history=await api(A,'/network/relays/relay-test/history',u(a))

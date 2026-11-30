@@ -76,6 +76,48 @@ final class SplitNetworkWrites {
         }).next().switchIfEmpty(Mono.error(new IllegalStateException("IPv4 room address pool exhausted")));
     }
 
+    /** Authenticate and claim both keys without reconstructing platform state. */
+    Mono<NetworkAuthority.Enrollment> enroll(String token,NetworkAuthority.DeviceRequest req,Scheduler worker){
+        if(!network.enabled())return Mono.error(new IllegalStateException("room networking is not configured"));
+        return store.scoped(store.transaction(s->store.metadata(s).then(store.session(s,token)).flatMap(actor->
+            Mono.fromRunnable(()->network.validateEnrollmentProof(actor.digest(),req)).subscribeOn(worker)
+                .then(Mono.defer(()->{
+                    String id=actor.user().id().toString();
+                    long now=Instant.now().getEpochSecond();
+                    return store.optionalValue(s,"network_devices",id,NetworkAuthority.Device.class).flatMap(prior->{
+                        network.validateEnrollmentReplacement(actor.digest(),req,prior.orElse(null));
+                        var device=new NetworkAuthority.Device(actor.user().id(),actor.digest(),req.identityKey(),req.wireguardKey(),now);
+                        return Flux.from(store.col("network_devices").find(s,and(ne("_id",id),
+                            in("deviceKeys",List.of(req.identityKey(),req.wireguardKey())))))
+                            .map(d->store.value(d,NetworkAuthority.Device.class)).collectList()
+                            .flatMap(conflicts->Flux.fromIterable(conflicts).concatMap(other->
+                                releaseStaleClaim(s,other)).then())
+                            // Fence the authenticated session against logout, replacement
+                            // and moderation; duplicate key errors retry the full snapshot.
+                            .then(Mono.defer(()->Mono.from(store.col("sessions").updateOne(s,and(eq("_id",id),
+                                eq("data.digest",actor.digest()),gt("expiresEpoch",Instant.now().toEpochMilli())),
+                                Updates.inc("activityFence",1L)))))
+                            .flatMap(r->r.getMatchedCount()==1?Mono.empty():Mono.error(new SplitAuthority.Conflict()))
+                            .then(Mono.from(store.col("network_devices").replaceOne(s,eq("_id",id),
+                                store.deviceRow(id,device),new ReplaceOptions().upsert(true))))
+                            .thenReturn(network.enrolled(req));
+                    });
+                })))));
+    }
+
+    private Mono<Void> releaseStaleClaim(ClientSession s,NetworkAuthority.Device other){
+        String id=other.userId().toString();
+        // Session digests cannot become current again. The device deletion
+        // itself conflicts with concurrent re-enrollment by its owner.
+        return store.optionalValue(s,"sessions",id,Platform.Session.class).flatMap(session->{
+            if(session.isPresent()&&session.get().digest().equals(other.session())&&
+                    session.get().expiresAt().isAfter(Instant.now()))
+                return Mono.error(new SecurityException("device key already belongs to another session"));
+            return Mono.from(store.col("network_devices").deleteOne(s,and(eq("_id",id),eq("data.session",other.session()))))
+                .flatMap(r->r.getDeletedCount()==1?Mono.empty():Mono.error(new SplitAuthority.Conflict()));
+        });
+    }
+
     Mono<Issued> issue(String token,String nonce,Map<String,Integer> measurements,Scheduler worker){
         return Mono.defer(()->{
             network.validateSnapshotNonce(nonce);
