@@ -25,7 +25,10 @@ OUT = ROOT / "artifacts" / "dual-coordinator"
 OUT.mkdir(parents=True, exist_ok=True)
 ROLES = ("a", "b")
 REPO = "xzcode/battle-ex"
-PHASES = ("ready", "traffic", "discovery", "left")
+MODE = os.environ.get("BATTLE_DUAL_MODE", "relay")
+assert MODE in ("relay", "ice")
+ICE_PHASES = ("ice-ready", "ice-proven", "relay-restored")
+PHASES = ("ready", "traffic") + (ICE_PHASES if MODE == "ice" else ()) + ("discovery", "left")
 assert os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Linux"
 assert os.environ.get("GITHUB_REPOSITORY") == REPO and os.environ.get("GITHUB_REF") == "refs/heads/master"
 run_id, attempt, sha = (os.environ[n] for n in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA"))
@@ -37,6 +40,8 @@ fixture_room = None
 nonce = secrets.token_hex(16)
 processes, logs = [], []
 server = None
+ice_gate = None
+process_lock = threading.Lock()
 stopped = threading.Event()
 
 def checked(*args, **kwargs):
@@ -48,7 +53,8 @@ def launch(name, args, env=None):
     child_env = {k:v for k,v in (env if env is not None else os.environ).items()
                  if k not in ("GH_TOKEN", "GITHUB_TOKEN") and not k.startswith("ACTIONS_")}
     child = subprocess.Popen([str(x) for x in args], env=child_env, stdout=log, stderr=subprocess.STDOUT)
-    processes.append(child)
+    with process_lock:
+        processes.append(child)
     return child
 
 def stop_child(child):
@@ -60,11 +66,18 @@ def stop_child(child):
             child.kill()
             child.wait()
 
+def stop_fixture_process(child):
+    # Remove intentionally stopped children from liveness checks first.
+    with process_lock:
+        processes.remove(child)
+    stop_child(child)
+
 def wait_for(desc, timeout, check):
     end = time.monotonic() + timeout
     while time.monotonic() < end and not stopped.is_set():
-        if any(p.poll() is not None for p in processes):
-            raise RuntimeError("fixture subprocess exited while waiting for " + desc)
+        with process_lock:
+            if any(p.poll() is not None for p in processes):
+                raise RuntimeError("fixture subprocess exited while waiting for " + desc)
         value = check()
         if value:
             return value
@@ -86,7 +99,7 @@ def http_json(origin, path, method="GET", body=None, token=None, context=None, w
         return json.loads(raw) if raw else None
 
 def health_document():
-    return {"run": run_id, "attempt": attempt, "sha": sha}
+    return {"run": run_id, "attempt": attempt, "sha": sha, "mode": MODE}
 
 class TunnelProbe(http.server.BaseHTTPRequestHandler):
     """Before starting the authority, expose only a harmless readiness document."""
@@ -146,8 +159,7 @@ def start_public_tunnel():
                 return public
             except RuntimeError as error:
                 tunnel_diagnostic(name, cloud, error)
-                stop_child(cloud)
-                processes.remove(cloud)
+                stop_fixture_process(cloud)
                 print(f"Temporary tunnel attempt {index} failed; retry before publishing manifest", flush=True)
                 if index < 3:
                     stopped.wait(index*3)
@@ -166,12 +178,12 @@ def peer_public_keys(d):
         target.mkdir()
         def download():
             r = subprocess.run(["gh","run","download",run_id,"-R",REPO,
-                "-n",f"dual-peer-key-{role}-{attempt}","-D",str(target)],
+                "-n",f"dual-peer-key-{MODE}-{role}-{attempt}","-D",str(target)],
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
             return r.returncode == 0 and (target/"public.pem").is_file() and (target/"peer.json").is_file()
         wait_for("public key from runner "+role,420,download)
         meta = json.loads((target/"peer.json").read_text())
-        if (meta["run"],meta["attempt"],meta["sha"],meta["role"]) != (run_id,attempt,sha,role):
+        if (meta["run"],meta["attempt"],meta["sha"],meta["mode"],meta["role"]) != (run_id,attempt,sha,MODE,role):
             raise ValueError("wrong peer artifact identity")
         if not re.fullmatch(r"[a-f0-9]{64}",meta["machine"]):
             raise ValueError("invalid peer identity")
@@ -195,6 +207,53 @@ def envelope(pub, value):
         raise ValueError("invalid encrypted envelope")
     return base64.b64encode(encrypted).decode("ascii")
 
+class IceGate:
+    """Coordinate a real data-plane outage, leaving signaling intact.
+
+    Called under the coordinator lock. Only the two authenticated fixture
+    roles may vote; the coordinator owns process lifecycle and evidence.
+    """
+    def __init__(self, pause_data, resume_data, stop_signal):
+        self.pause_data, self.resume_data, self.stop_signal = pause_data, resume_data, stop_signal
+        self.selected, self.direct = {}, {}
+        self.paused = False
+        self.paused_ever = False
+        self.signal_stopped = False
+        self.selection_decided = False
+
+    @staticmethod
+    def vote(votes, role, value):
+        if type(value) is not bool or (role in votes and votes[role] != value):
+            raise ValueError("invalid or changed phase evidence")
+        votes[role] = value
+
+    def phase(self, phase, role, body, reached):
+        if phase == "ice-ready":
+            self.vote(self.selected, role, body.get("selected"))
+            if reached == set(ROLES) and not self.selection_decided:
+                if all(self.selected.values()):
+                    self.pause_data()
+                    self.paused = self.paused_ever = True
+                self.selection_decided = True
+        elif phase == "ice-proven":
+            direct = body.get("direct")
+            if direct is True and not self.paused_ever:
+                raise ValueError("direct claim without stopped data relay")
+            self.vote(self.direct, role, direct)
+            if reached == set(ROLES) and self.paused:
+                self.resume_data()
+                self.paused = False
+        elif phase == "relay-restored" and reached == set(ROLES) and not self.signal_stopped:
+            # The restored data relay is already connected on both peers.
+            # Stop the independent signaling backend to invalidate ICE and
+            # require subsequent application traffic to use relay fallback.
+            self.stop_signal()
+            self.signal_stopped = True
+        return {"relayPaused": self.paused, "signalStopped": self.signal_stopped}
+
+    def verified(self):
+        return self.paused_ever and set(self.direct) == set(ROLES) and all(self.direct.values())
+
 class Control(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # Never log bearer tokens, bodies or signed URLs.
@@ -210,7 +269,7 @@ class Control(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/ci/health":
-            self.send_json(200, {"run": run_id, "attempt": attempt, "sha": sha})
+            self.send_json(200, health_document())
         else:
             self.send_json(404, {})
 
@@ -232,12 +291,19 @@ class Control(http.server.BaseHTTPRequestHandler):
                     phase = body.get("phase")
                     if phase not in PHASES:
                         return self.send_json(400, {})
-                    if phase != PHASES[0] and role not in barriers.get(PHASES[PHASES.index(phase)-1], set()):
+                    if phase != PHASES[0] and barriers.get(PHASES[PHASES.index(phase)-1], set()) != set(ROLES):
                         return self.send_json(409, {})
-                    reached = barriers.setdefault(phase, set())
-                    reached.add(role)
+                    reached = barriers.setdefault(phase, set()) | {role}
+                    state = {}
+                    if MODE == "ice" and phase in ICE_PHASES:
+                        try:
+                            state = ice_gate.phase(phase, role, body, reached)
+                        except RuntimeError:
+                            failed_peers.add(role)
+                            return self.send_json(200, {"ready": False, "failed": True})
+                    barriers[phase] = reached
                     return self.send_json(200, {"ready": reached == set(ROLES),
-                                                "failed": bool(failed_peers)})
+                                                "failed": bool(failed_peers), **state})
                 if self.path == "/ci/result":
                     if body.get("ok") is False:
                         failed_peers.add(role)
@@ -249,9 +315,17 @@ class Control(http.server.BaseHTTPRequestHandler):
                     if not isinstance(report, dict):
                         return self.send_json(400, {})
                     keys = ("tcp", "udp", "nativeAdapter", "relay", "cleanup")
-                    if any(report.get(k) is not True for k in keys) or not isinstance(report.get("discoveryReceived"), bool):
+                    if any(report.get(k) is not True for k in keys) or type(report.get("discoveryReceived")) is not bool:
                         return self.send_json(400, {})
-                    results[role] = {k: report[k] for k in keys + ("discoveryReceived",)}
+                    extra = ()
+                    if MODE == "ice":
+                        if (type(report.get("directTraffic")) is not bool
+                            or report["directTraffic"] != ice_gate.direct.get(role)
+                            or report.get("fallbackTraffic") is not True
+                            or not ice_gate.signal_stopped):
+                            return self.send_json(400, {})
+                        extra = ("directTraffic", "fallbackTraffic")
+                    results[role] = {k: report[k] for k in keys + ("discoveryReceived",) + extra}
                     return self.send_json(200, {"recorded": True})
             self.send_json(404, {})
         except (ValueError, KeyError, TypeError, OSError):
@@ -261,7 +335,7 @@ def on_stop(*_):
     stopped.set()
 
 def main():
-    global server, fixture_room
+    global server, fixture_room, ice_gate
     signal.signal(signal.SIGTERM, on_stop)
     signal.signal(signal.SIGINT, on_stop)
     with tempfile.TemporaryDirectory(prefix="battle-dual-") as temp:
@@ -292,7 +366,9 @@ def main():
                  BATTLE_BIND="127.0.0.1", BATTLE_PORT="18441", BATTLE_STATE_MODE="memory", BATTLE_MONGO_URI="",
                  BATTLE_NETWORK_ISSUER_KEY_FILE=str(issuer_file), BATTLE_NETWORK_RELAY_SECRET_FILE=str(relay_secret),
                  BATTLE_NETWORK_RELAY_URL=public.replace("https://","wss://")+"/relay/v1",
-                 BATTLE_NETWORK_ICE="false", BATTLE_NETWORK_GAME_DISCOVERY="true",
+                 BATTLE_NETWORK_ICE="true" if MODE == "ice" else "false",
+                 BATTLE_NETWORK_STUN_URL="stun:stun.cloudflare.com:3478" if MODE == "ice" else "",
+                 BATTLE_NETWORK_GAME_DISCOVERY="true",
                  BATTLE_NETWORK_RELAY_DIRECTORY_FILE="", BATTLE_NETWORK_LEASE_SECONDS="840",
                  BATTLE_COMPETITION_RESULT_ISSUER="", BATTLE_COMPETITION_RANKED_GAMES="",
                  BATTLE_MODERATION_KEY_SHA256="", BATTLE_OPERATIONS_ROOT_USERS="",
@@ -318,16 +394,41 @@ def main():
         fixture_room = room["id"]
         invite = http_json(local_api,f"/api/v1/rooms/{fixture_room}/invitation",token=a,context=tls)
         http_json(local_api,f"/api/v1/rooms/{fixture_room}/join","POST",invite,b,tls)
-        launch("relay", [relay_bin,"--listen","127.0.0.1:18442","--issuer",issuer,
-            "--secret-file",relay_secret,"--authority",local_api,"--authority-ca",cert,"--cert",cert,"--key",key])
+        def relay_process(name, port):
+            return launch(name, [relay_bin,"--listen",f"127.0.0.1:{port}","--issuer",issuer,
+                "--secret-file",relay_secret,"--authority",local_api,"--authority-ca",cert,"--cert",cert,"--key",key])
+        data_relay = relay_process("relay",18442)
+        proxy_args = [ROOT/"ci-bin/dual-proxy","-api",local_api,"-relay",local_relay,
+            "-control","http://127.0.0.1:18443","-ca",cert,"-room",fixture_room]
+        if MODE == "ice":
+            # Both backends use the real relay binary and identical signed
+            # room authority. Only the appropriate route is exposed by the
+            # proxy, allowing an actual data-only outage without killing ICE.
+            signal_relay = relay_process("signal",18444)
+            proxy_args.extend(["-signal","https://127.0.0.1:18444"])
+            def pause_data():
+                nonlocal data_relay
+                stop_fixture_process(data_relay)
+                if data_relay.poll() is None:
+                    raise RuntimeError("data relay did not stop")
+                print("ICE proof: WSS data relay stopped; signaling remains active",flush=True)
+            def resume_data():
+                nonlocal data_relay
+                data_relay = relay_process("relay-restored",18442)
+                print("ICE proof: WSS data relay restored",flush=True)
+            def stop_signal():
+                stop_fixture_process(signal_relay)
+                if signal_relay.poll() is None:
+                    raise RuntimeError("signaling relay did not stop")
+                print("Fallback proof: ICE signaling stopped; WSS data relay remains active",flush=True)
+            ice_gate = IceGate(pause_data, resume_data, stop_signal)
         server = http.server.ThreadingHTTPServer(("127.0.0.1",18443),Control)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        launch("proxy", [ROOT/"ci-bin/dual-proxy","-api",local_api,"-relay",local_relay,
-            "-control","http://127.0.0.1:18443","-ca",cert,"-room",fixture_room])
+        launch("proxy", proxy_args)
         def reachable():
             try:
-                return http_json(public,"/ci/health") == {"run":run_id,"attempt":attempt,"sha":sha}
+                return http_json(public,"/ci/health") == health_document()
             except (OSError,urllib.error.URLError,ValueError):
                 return False
         wait_for("external HTTPS health",90,reachable)
@@ -348,7 +449,7 @@ def main():
                 "userId":account["user"]["id"],"peerId":peer["user"]["id"],
                 "roomId":fixture_room,"nonce":nonce})
         manifest = {"origin":public,"issuer":issuer,"run":run_id,"attempt":attempt,"sha":sha,
-                    "encrypted":encrypted}
+                    "mode":MODE,"encrypted":encrypted}
         (OUT/"endpoint.json.tmp").write_text(json.dumps(manifest))
         (OUT/"endpoint.json.tmp").replace(OUT/"endpoint.json")
         print("PASS: temporary HTTPS, isolated accounts, closed registration and encrypted per-runner credentials",flush=True)
@@ -357,13 +458,24 @@ def main():
                 return set(results) == set(ROLES) or bool(failed_peers)
         wait_for("both independent Windows peers", 780, both)
         with lock:
-            evidence = {"run":run_id,"attempt":attempt,"sha":sha,"peers":dict(results),
+            evidence = {"run":run_id,"attempt":attempt,"sha":sha,"mode":MODE,"peers":dict(results),
                         "failedPeers":sorted(failed_peers),
-                        "distinctRunnerIdentities":True,"forcedRelay":True}
+                        "distinctRunnerIdentities":True,"forcedRelay":MODE == "relay"}
+            if MODE == "ice":
+                evidence.update({"iceSelected":dict(ice_gate.selected),
+                                 "dataRelayStopped":ice_gate.paused_ever,
+                                 "directVerified":ice_gate.verified(),
+                                 "signalStopped":ice_gate.signal_stopped,
+                                 "fallbackVerified":set(results) == set(ROLES) and
+                                      all(r.get("fallbackTraffic") is True for r in results.values())})
         (OUT/"result.json").write_text(json.dumps(evidence,indent=2)+"\n")
         if evidence["failedPeers"]:
             raise RuntimeError("native peer failure reported: "+", ".join(evidence["failedPeers"]))
         print("PASS: two independent authenticated Windows jobs completed native TCP/UDP and cleanup",flush=True)
+        if MODE == "ice":
+            if not evidence["directVerified"] or not evidence["fallbackVerified"]:
+                raise RuntimeError("ICE direct gate not proven; inspect result.json (fallback evidence retained)")
+            print("PASS: direct traffic with WSS data relay stopped and actual WSS fallback after signaling loss",flush=True)
 
 if __name__ == "__main__":
     code = 1

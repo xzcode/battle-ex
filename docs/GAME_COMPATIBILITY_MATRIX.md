@@ -6,8 +6,8 @@ The original Windows network CI passed one installed SCM service and one
 real Windows Wintun adapter communicating with a simulated packet-queue
 peer. It does not establish two native Windows game clients.
 
-The new Dual Windows native peer acceptance workflow runs two separate
-windows-2025 jobs and one disposable Ubuntu coordinator. Each Windows
+The Dual Windows native peer acceptance workflow runs two separate
+windows-2025 jobs and one disposable Ubuntu coordinator per transport mode. Each Windows
 job installs the actual network service and verified official Wintun DLL.
 Both join a private fixture room on the real Battle EX authority. Native
 TCP/UDP sockets send and receive unique application payloads, five round
@@ -33,12 +33,12 @@ database, domain, GitHub PAT or repository secrets.
 
 ## Matrix
 
-| Gate | Status before first dual-run acceptance |
+| Gate | Status |
 | --- | --- |
-| Two installed native Windows service/Wintun peers | CI implemented, result pending |
-| Native TCP and UDP via forced WSS relay | CI implemented, result pending |
-| Directed broadcast receive on two Windows peers | Experimental CI measurement |
-| Actual two-Windows direct ICE/NAT | Open; needs public UDP/STUN test path |
+| Two installed native Windows service/Wintun peers | Passed: run 46363908338 |
+| Native TCP and UDP via forced WSS relay | Passed: run 46363908338 |
+| Directed broadcast receive on two Windows peers | Passed in both directions: run 46363908338 |
+| Actual two-Windows direct ICE/NAT | Strict G2 fixture implemented; result pending |
 | Warcraft III LAN discover/join/gameplay | Open; exact lawful game binaries and interactive test |
 | Red Alert 2 LAN/IPX/edition compatibility | Open |
 | CS 1.6 dedicated server plus real Windows client | Open |
@@ -85,3 +85,63 @@ covered by three Python tests (unreachable then healthy, wrong-run
 health rejected and all attempts cleaned up, and real loopback health
 server with denied application route). Actual Windows traffic,
 broadcast reception and game compatibility still require runner evidence.
+
+## Third dual-run evidence: G1 passed (2026-11-30)
+
+[Run 46363908338](https://github.com/xzcode/battle-ex/actions/runs/46363908338)
+on commit 97fda945d2e6dc9ea15cc4e94fcfab1bc97379ca completed all
+three jobs successfully. The two Windows peers reported:
+
+- [A](https://github.com/xzcode/battle-ex/actions/runs/46363908338/job/141665037748):
+  SCM/Wintun, native TCP and UDP listeners bound in 1.517 seconds,
+  five TCP/UDP round trips, directed broadcast reception, membership
+  revocation and local virtual address removal.
+- [B](https://github.com/xzcode/battle-ex/actions/runs/46363908338/job/141665037450):
+  equivalent acceptance, listener bind in 3 milliseconds.
+- [Coordinator](https://github.com/xzcode/battle-ex/actions/runs/46363908338/job/141665037680):
+  the bounded tunnel retry recovered from a first startup failure;
+  both independent peers recorded completion.
+
+This proves bidirectional actual Windows TCP/UDP and directed-broadcast
+traffic using the authorized forced WSS relay in the fixture. It does
+not prove real game discovery or gameplay, two-Windows direct NAT
+connectivity, every Windows network environment, or a stable release.
+
+## G2: strict direct ICE and fallback fixture
+
+The workflow retains forced relay (G1) and adds a separate ICE-enabled
+matrix, with independent accounts, artifacts, coordinator, and two
+Windows peers per mode. ICE uses Cloudflare's documented public STUN
+endpoint (stun:stun.cloudflare.com:3478) solely for address discovery.
+The existing relay protocol still handles authenticated room signaling
+and fallback; there is no third-party TURN service or credential.
+See https://developers.cloudflare.com/realtime/sfu/get-started/connection-patterns/ .
+
+The ICE coordinator runs two loopback instances of the actual relay
+binary: one for data, one for signaling. The restricted proxy exposes
+only the matching routes; the G1 proxy still denies signaling.
+After initial native TCP/UDP, both peers must observe ICE selection
+before the coordinator terminates the **real WSS data relay process**.
+Only successful TCP and UDP application round trips on both peers with
+the relay disconnected, ICE selected, and increased direct byte
+counters count as direct proof. Merely observing "ice-selected" or
+successful fallback is insufficient. The new optional local agent ICE
+diagnostic snapshot contains only candidate counts/types, states, and
+traffic counters, not candidate addresses or signaling credentials.
+
+Whether direct succeeds or not, the coordinator restores the data
+relay (if paused), waits for both peers to observe it connected, then
+stops the independent signaling backend. Both peers must observe
+relay-fallback and repeat real TCP/UDP round trips before discovery,
+withdrawal, and adapter cleanup. No signaling/data outage changes
+production infrastructure. A same-run failure or absence of direct
+proof never passes the strict G2 coordinator; completed fallback
+evidence is retained in result.json. GitHub-hosted runner NAT and
+network policies may prevent direct ICE even when the implementation
+is sound. This is an actual environment-specific test, not a claim of
+universal hole-punching reliability.
+
+The six coordinator unit tests cover bounded tunnel bootstrap, actual
+loopback health checks, the two-party outage/resume ordering, repeated
+phase votes, rejection of a direct claim without a data outage, and
+disagreement between direct results.

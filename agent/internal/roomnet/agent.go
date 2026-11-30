@@ -24,17 +24,18 @@ type Options struct {
 	ProtectHosts                                []string
 }
 type PeerStatus struct {
-	UserID         string   `json:"userId"`
-	IP             string   `json:"ip"`
-	Mode           string   `json:"mode"`
-	HandshakeUnix  string   `json:"handshakeUnix"`
-	RxBytes        string   `json:"rxBytes"`
-	TxBytes        string   `json:"txBytes"`
-	RTTMillis      *float64 `json:"rttMillis"`
-	RelayConnected bool     `json:"relayConnected"`
-	JitterMillis   *float64 `json:"jitterMillis"`
-	ProbeLossPct   *float64 `json:"probeLossPct"`
-	ProbeSamples   int      `json:"probeSamples"`
+	UserID         string               `json:"userId"`
+	IP             string               `json:"ip"`
+	Mode           string               `json:"mode"`
+	HandshakeUnix  string               `json:"handshakeUnix"`
+	RxBytes        string               `json:"rxBytes"`
+	TxBytes        string               `json:"txBytes"`
+	RTTMillis      *float64             `json:"rttMillis"`
+	RelayConnected bool                 `json:"relayConnected"`
+	ICE            *engine.PathSnapshot `json:"ice,omitempty"`
+	JitterMillis   *float64             `json:"jitterMillis"`
+	ProbeLossPct   *float64             `json:"probeLossPct"`
+	ProbeSamples   int                  `json:"probeSamples"`
 }
 type CandidateStatus struct {
 	ID          string `json:"id"`
@@ -387,7 +388,7 @@ func status(a *active, fallback, errText string, measurements map[string]int) St
 			}
 		}
 		q := a.probes.get(p.IP)
-		result.Peers = append(result.Peers, PeerStatus{UserID: user, IP: p.IP, Mode: p.Mode, HandshakeUnix: p.HandshakeUnix, RxBytes: p.RxBytes, TxBytes: p.TxBytes, RTTMillis: q.RTT, RelayConnected: p.RelayConnected, JitterMillis: q.Jitter, ProbeLossPct: q.Loss, ProbeSamples: q.Samples})
+		result.Peers = append(result.Peers, PeerStatus{UserID: user, IP: p.IP, Mode: p.Mode, HandshakeUnix: p.HandshakeUnix, RxBytes: p.RxBytes, TxBytes: p.TxBytes, RTTMillis: q.RTT, RelayConnected: p.RelayConnected, ICE: p.ICE, JitterMillis: q.Jitter, ProbeLossPct: q.Loss, ProbeSamples: q.Samples})
 	}
 	return result
 }

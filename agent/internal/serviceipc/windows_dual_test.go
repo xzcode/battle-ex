@@ -37,6 +37,10 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		}
 		return s
 	}
+	mode := get("MODE")
+	if mode != "relay" && mode != "ice" {
+		t.Fatal("invalid transport mode")
+	}
 	origin, issuer, token := get("ORIGIN"), get("ISSUER"), get("TOKEN")
 	user, peer, room, role, nonce := get("USER"), get("PEER"), get("ROOM"), get("ROLE"), get("NONCE")
 	other := "b"
@@ -77,11 +81,21 @@ func TestWindowsDualNativePeer(t *testing.T) {
 			_ = control("result", map[string]any{"ok": false}, &out)
 		}
 	})
-	barrier := func(phase string) {
+	type barrierReply struct {
+		Ready, Failed, RelayPaused, SignalStopped bool
+	}
+	barrier := func(phase string, evidence ...map[string]any) barrierReply {
 		t.Helper()
+		data := map[string]any{"phase": phase}
+		for _, fields := range evidence {
+			for k, v := range fields {
+				data[k] = v
+			}
+		}
+		var out barrierReply
 		waitFor(t, "both peers at "+phase, 120*time.Second, func() bool {
-			var out struct{ Ready, Failed bool }
-			if !control("barrier", map[string]any{"phase": phase}, &out) {
+			out = barrierReply{}
+			if !control("barrier", data, &out) {
 				return false
 			}
 			if out.Failed {
@@ -89,6 +103,17 @@ func TestWindowsDualNativePeer(t *testing.T) {
 			}
 			return out.Ready
 		})
+		return out
+	}
+	poll := func(timeout time.Duration, ready func() bool) bool {
+		deadline := time.Now().Add(timeout)
+		for time.Now().Before(deadline) {
+			if ready() {
+				return true
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	conn, err := winio.DialPipeAccess(ctx, PipeName, windows.FILE_READ_DATA|windows.FILE_WRITE_DATA|windows.FILE_READ_ATTRIBUTES|windows.FILE_WRITE_ATTRIBUTES|windows.READ_CONTROL|windows.SYNCHRONIZE)
@@ -271,8 +296,105 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		s := status()
 		return len(s.Peers) == 1 && s.Peers[0].RelayConnected
 	})
-	t.Log("PASS: five native TCP and UDP round trips through forced WSS relay")
+	if mode == "relay" {
+		t.Log("PASS: five native TCP and UDP round trips through forced WSS relay")
+	} else {
+		t.Log("PASS: five native TCP and UDP round trips with ICE enabled and relay available")
+	}
 	barrier("traffic")
+
+	directTraffic, fallbackTraffic := false, false
+	if mode == "ice" {
+		icePeer := func() (roomnet.PeerStatus, bool) {
+			current := status()
+			if current.State != "running" || current.RoomID != room || len(current.Peers) != 1 {
+				return roomnet.PeerStatus{}, false
+			}
+			p := current.Peers[0]
+			return p, p.UserID == peer && p.IP == remoteIP && p.ICE != nil
+		}
+		selected := poll(70*time.Second, func() bool {
+			p, ok := icePeer()
+			return ok && p.Mode == "ice-selected" && p.ICE.Selected
+		})
+		if p, ok := icePeer(); ok {
+			// Engine diagnostics contain only candidate types/counts, phase
+			// and byte counters, never addresses or signaling credentials.
+			t.Logf("ICE selection observed=%t state=%s attempts=%d localHost=%d localReflexive=%d remoteHost=%d remoteReflexive=%d lastFailure=%s",
+				selected, p.ICE.State, p.ICE.Attempts, p.ICE.LocalHostCandidates, p.ICE.LocalReflexiveCandidates,
+				p.ICE.RemoteHostCandidates, p.ICE.RemoteReflexiveCandidates, p.ICE.LastFailure)
+		} else {
+			t.Log("ICE diagnostics not available")
+		}
+		reply := barrier("ice-ready", map[string]any{"selected": selected})
+		if reply.RelayPaused {
+			// Coordinator has terminated the real data relay process.
+			// The independent authenticated signaling backend stays alive.
+			// Require actual ICE selection and disconnected WSS on this
+			// peer, not just a previously sampled direct-mode string.
+			directPeer := func() (roomnet.PeerStatus, bool) {
+				p, ok := icePeer()
+				return p, ok && p.Mode == "ice-selected" && p.ICE.Selected && !p.RelayConnected
+			}
+			if poll(25*time.Second, func() bool { _, ok := directPeer(); return ok }) {
+				before, ok := directPeer()
+				if !ok {
+					t.Log("ICE changed state before direct-only traffic could begin")
+				}
+				var startTx, startRx uint64
+				if before.ICE != nil {
+					startTx, startRx = before.ICE.DirectTx, before.ICE.DirectRx
+				}
+				rounds := 0
+				deadline := time.Now().Add(55 * time.Second)
+				for rounds < 5 && time.Now().Before(deadline) {
+					_, wasDirect := directPeer()
+					if wasDirect && tcpEcho() && udpEcho() {
+						if _, stillDirect := directPeer(); stillDirect {
+							rounds++
+						}
+					}
+					time.Sleep(250 * time.Millisecond)
+				}
+				if rounds == 5 && ok {
+					directTraffic = poll(10*time.Second, func() bool {
+						after, ok := directPeer()
+						return ok && after.ICE.DirectTx > startTx && after.ICE.DirectRx > startRx
+					})
+				}
+				t.Logf("Direct-only application round trips=%d/5, actual ICE byte counter verification=%t", rounds, directTraffic)
+			}
+		}
+		if directTraffic {
+			t.Log("PASS: direct TCP and UDP traffic with actual WSS data relay stopped")
+		} else {
+			t.Log("OPEN: direct path was not proven on this runner; relay fallback is tested separately")
+		}
+		// Always report the direct-phase outcome, even if the provider's
+		// NAT prevented direct ICE. Coordinator restores data relay before
+		// either peer proceeds to the fallback and cleanup gates.
+		barrier("ice-proven", map[string]any{"direct": directTraffic})
+		waitFor(t, "restored WSS data relay connected", 45*time.Second, func() bool {
+			p, ok := icePeer()
+			return ok && p.RelayConnected
+		})
+		if !barrier("relay-restored").SignalStopped {
+			t.Fatal("coordinator did not stop the independent signaling backend")
+		}
+		waitFor(t, "ICE disconnected after real signaling loss", 45*time.Second, func() bool {
+			p, ok := icePeer()
+			return ok && p.Mode == "relay-fallback" && p.RelayConnected && !p.ICE.Selected
+		})
+		// The signaling backend stays stopped throughout these fresh
+		// application round trips, so direct ICE cannot be reselected.
+		for i := 0; i < 5; i++ {
+			waitFor(t, "fallback native TCP echo", 20*time.Second, tcpEcho)
+			waitFor(t, "fallback native UDP echo", 20*time.Second, udpEcho)
+		}
+		fallbackTraffic = true
+		t.Log("PASS: native TCP and UDP traffic via restored WSS after actual ICE signaling loss")
+	}
+
 	sender, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(localIP)})
 	if err != nil {
 		t.Fatal(err)
@@ -312,6 +434,10 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	conn.Close()
 	barrier("left")
 	evidence := map[string]any{"tcp": true, "udp": true, "nativeAdapter": true, "relay": true, "cleanup": true, "discoveryReceived": gotDiscovery.Load()}
+	if mode == "ice" {
+		evidence["directTraffic"] = directTraffic
+		evidence["fallbackTraffic"] = fallbackTraffic
+	}
 	var result struct{ Recorded bool }
 	if !control("result", map[string]any{"ok": true, "evidence": evidence}, &result) || !result.Recorded {
 		t.Fatal("coordinator did not record acceptance")

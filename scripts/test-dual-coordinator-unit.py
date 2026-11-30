@@ -12,6 +12,7 @@ with patch.dict(os.environ, {
     "GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux",
     "GITHUB_REPOSITORY": "xzcode/battle-ex", "GITHUB_REF": "refs/heads/master",
     "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": "a" * 40,
+    "BATTLE_DUAL_MODE": "relay",
 }):
     spec = importlib.util.spec_from_file_location("coordinator", HERE / "test-dual-coordinator.py")
     coordinator = importlib.util.module_from_spec(spec)
@@ -98,6 +99,56 @@ class BootstrapTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=3)
+
+class IceGateTests(unittest.TestCase):
+    def setUp(self):
+        self.pause = MagicMock()
+        self.resume = MagicMock()
+        self.stop_signal = MagicMock()
+        self.gate = coordinator.IceGate(self.pause, self.resume, self.stop_signal)
+
+    def test_direct_proof_and_fallback_order_and_idempotence(self):
+        self.assertFalse(self.gate.phase("ice-ready", "a", {"selected": True}, {"a"})["relayPaused"])
+        self.pause.assert_not_called()
+        self.assertTrue(self.gate.phase("ice-ready", "b", {"selected": True}, {"a","b"})["relayPaused"])
+        self.gate.phase("ice-ready", "a", {"selected": True}, {"a","b"})
+        self.pause.assert_called_once()
+        self.assertTrue(self.gate.phase("ice-proven", "a", {"direct": True}, {"a"})["relayPaused"])
+        self.resume.assert_not_called()
+        self.assertFalse(self.gate.phase("ice-proven", "b", {"direct": True}, {"a","b"})["relayPaused"])
+        self.gate.phase("ice-proven", "a", {"direct": True}, {"a","b"})
+        self.resume.assert_called_once()
+        self.assertTrue(self.gate.verified())
+        self.assertFalse(self.gate.phase("relay-restored", "a", {}, {"a"})["signalStopped"])
+        self.stop_signal.assert_not_called()
+        self.assertTrue(self.gate.phase("relay-restored", "b", {}, {"a","b"})["signalStopped"])
+        self.gate.phase("relay-restored", "a", {}, {"a","b"})
+        self.stop_signal.assert_called_once()
+
+    def test_fallback_does_not_count_as_direct(self):
+        self.gate.phase("ice-ready", "a", {"selected": True}, {"a"})
+        state = self.gate.phase("ice-ready", "b", {"selected": False}, {"a","b"})
+        self.assertFalse(state["relayPaused"])
+        self.pause.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "without stopped"):
+            self.gate.phase("ice-proven", "a", {"direct": True}, {"a"})
+        self.gate.phase("ice-proven", "a", {"direct": False}, {"a"})
+        self.gate.phase("ice-proven", "b", {"direct": False}, {"a","b"})
+        self.assertFalse(self.gate.verified())
+        self.resume.assert_not_called()
+        self.gate.phase("relay-restored", "a", {}, {"a"})
+        self.gate.phase("relay-restored", "b", {}, {"a","b"})
+        self.stop_signal.assert_called_once()
+
+    def test_disagreeing_direct_result_and_changed_votes_never_pass(self):
+        self.gate.phase("ice-ready", "a", {"selected": True}, {"a"})
+        with self.assertRaises(ValueError):
+            self.gate.phase("ice-ready", "a", {"selected": False}, {"a"})
+        self.gate.phase("ice-ready", "b", {"selected": True}, {"a","b"})
+        self.gate.phase("ice-proven", "a", {"direct": True}, {"a"})
+        self.gate.phase("ice-proven", "b", {"direct": False}, {"a","b"})
+        self.assertFalse(self.gate.verified())
+        self.resume.assert_called_once()
 
 if __name__ == "__main__":
     unittest.main()

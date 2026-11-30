@@ -9,6 +9,9 @@ on:
       - 'scripts/test-windows-dual-peer.py'
       - 'scripts/ci-dual-proxy/**'
       - 'agent/internal/serviceipc/windows_dual_test.go'
+      - 'agent/internal/roomnet/agent.go'
+      - 'agent/go.mod'
+      - 'agent/go.sum'
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,9 +22,14 @@ concurrency:
 jobs:
   coordinator:
     if: github.ref == 'refs/heads/master'
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [relay, ice]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
+      BATTLE_DUAL_MODE: ${{ matrix.mode }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -75,7 +83,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         id: manifest
         with:
-          name: dual-endpoint-${{ github.run_attempt }}
+          name: dual-endpoint-${{ matrix.mode }}-${{ github.run_attempt }}
           path: artifacts/dual-coordinator/endpoint.json
           if-no-files-found: error
           retention-days: 1
@@ -116,14 +124,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure() && steps.manifest.outcome != 'success'
         with:
-          name: dual-coordinator-unavailable-${{ github.run_attempt }}
+          name: dual-coordinator-unavailable-${{ matrix.mode }}-${{ github.run_attempt }}
           path: artifacts/dual-coordinator/unavailable.txt
           if-no-files-found: error
           retention-days: 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: dual-coordinator-evidence-${{ github.run_attempt }}
+          name: dual-coordinator-evidence-${{ matrix.mode }}-${{ github.run_attempt }}
           path: |
             artifacts/dual-coordinator/result.json
             artifacts/dual-coordinator/coordinator.log
@@ -136,10 +144,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        mode: [relay, ice]
         peer: [a, b]
     runs-on: windows-2025
     timeout-minutes: 30
     env:
+      BATTLE_DUAL_MODE: ${{ matrix.mode }}
       BATTLE_DUAL_ROLE: ${{ matrix.peer }}
     steps:
       - uses: actions/checkout@v4
@@ -152,7 +162,7 @@ jobs:
         run: python scripts/test-windows-dual-peer.py key
       - uses: actions/upload-artifact@v4
         with:
-          name: dual-peer-key-${{ matrix.peer }}-${{ github.run_attempt }}
+          name: dual-peer-key-${{ matrix.mode }}-${{ matrix.peer }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/battle-dual-${{ matrix.peer }}/public/
           if-no-files-found: error
           retention-days: 1
@@ -176,9 +186,9 @@ jobs:
           New-Item -Force -ItemType Directory $dest | Out-Null
           $deadline = (Get-Date).AddMinutes(15)
           do {
-            gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -n "dual-endpoint-$env:GITHUB_RUN_ATTEMPT" -D $dest 2>$null
+            gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -n "dual-endpoint-$env:BATTLE_DUAL_MODE-$env:GITHUB_RUN_ATTEMPT" -D $dest 2>$null
             if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $dest "endpoint.json"))) { exit 0 }
-            gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -n "dual-coordinator-unavailable-$env:GITHUB_RUN_ATTEMPT" -D $dest 2>$null
+            gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -n "dual-coordinator-unavailable-$env:BATTLE_DUAL_MODE-$env:GITHUB_RUN_ATTEMPT" -D $dest 2>$null
             if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $dest "unavailable.txt"))) {
               throw "Coordinator setup failed; no native peer test was run"
             }
@@ -194,7 +204,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: dual-native-peer-${{ matrix.peer }}-${{ github.run_attempt }}
+          name: dual-native-peer-${{ matrix.mode }}-${{ matrix.peer }}-${{ github.run_attempt }}
           path: artifacts/dual-peer-${{ matrix.peer }}/result.txt
           if-no-files-found: warn
           retention-days: 7

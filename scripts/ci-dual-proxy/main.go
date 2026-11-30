@@ -41,6 +41,7 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:18080", "loopback listener")
 	api := flag.String("api", "", "loopback API URL")
 	relay := flag.String("relay", "", "loopback relay URL")
+	signal := flag.String("signal", "", "optional separate loopback ICE signaling URL")
 	control := flag.String("control", "", "loopback control URL")
 	ca := flag.String("ca", "", "local CI CA")
 	room := flag.String("room", "", "fixture room UUID")
@@ -57,6 +58,10 @@ func main() {
 		log.Fatal("invalid CA")
 	}
 	a, r, c := backend(*api, roots), backend(*relay, roots), backend(*control, roots)
+	var signalProxy *httputil.ReverseProxy
+	if *signal != "" {
+		signalProxy = backend(*signal, roots)
+	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		path, method := req.URL.Path, req.Method
 		w.Header().Set("Cache-Control", "no-store")
@@ -68,6 +73,8 @@ func main() {
 			c.ServeHTTP(w, req)
 		case path == "/relay/v1" && method == http.MethodGet:
 			r.ServeHTTP(w, req)
+		case path == "/signal/v1" && method == http.MethodGet && signalProxy != nil:
+			signalProxy.ServeHTTP(w, req)
 		case path == "/health/v1" && method == http.MethodHead:
 			r.ServeHTTP(w, req)
 		case (path == "/api/v1/lobby" || path == "/api/v1/network/info") && method == http.MethodGet:

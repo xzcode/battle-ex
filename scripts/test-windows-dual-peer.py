@@ -17,6 +17,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 assert os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Windows"
 assert os.environ.get("GITHUB_REPOSITORY") == "xzcode/battle-ex" and os.environ.get("GITHUB_REF") == "refs/heads/master"
+mode = os.environ.get("BATTLE_DUAL_MODE", "relay")
+assert mode in ("relay", "ice")
 role = os.environ["BATTLE_DUAL_ROLE"]
 assert role in ("a", "b")
 run, attempt, sha = (os.environ[x] for x in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA"))
@@ -50,12 +52,12 @@ def generate():
             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     checked(openssl,"pkey","-in",private,"-pubout","-out",published/"public.pem")
     machine = hashlib.sha256((os.environ.get("RUNNER_NAME","")+"|"+os.environ.get("COMPUTERNAME","")).encode()).hexdigest()
-    (published/"peer.json").write_text(json.dumps({"run":run,"attempt":attempt,"sha":sha,"role":role,"machine":machine}))
+    (published/"peer.json").write_text(json.dumps({"run":run,"attempt":attempt,"sha":sha,"mode":mode,"role":role,"machine":machine}))
     print("PASS: ephemeral public-key artifact prepared")
 
 def test(manifest_path):
     manifest = json.loads(Path(manifest_path).read_text())
-    assert (manifest["run"],manifest["attempt"],manifest["sha"]) == (run,attempt,sha)
+    assert (manifest["run"],manifest["attempt"],manifest["sha"],manifest["mode"]) == (run,attempt,sha,mode)
     origin, issuer = manifest["origin"],manifest["issuer"]
     assert re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com",origin)
     assert re.fullmatch(r"[a-f0-9]{64}",issuer)
@@ -67,7 +69,7 @@ def test(manifest_path):
     private.unlink()
     account = json.loads(raw)
     del raw
-    env = dict(os.environ,BATTLE_DUAL_ORIGIN=origin,BATTLE_DUAL_ISSUER=issuer,BATTLE_WINDOWS_DUAL_TEST="true")
+    env = dict(os.environ,BATTLE_DUAL_MODE=mode,BATTLE_DUAL_ORIGIN=origin,BATTLE_DUAL_ISSUER=issuer,BATTLE_WINDOWS_DUAL_TEST="true")
     for k,field,pattern in [
         ("TOKEN","token",r"[A-Za-z0-9_-]{43}"),("USER","userId",r"[a-f0-9-]{36}"),
         ("PEER","peerId",r"[a-f0-9-]{36}"),("ROOM","roomId",r"[a-f0-9-]{36}"),("NONCE","nonce",r"[a-f0-9]{32}")]:
@@ -98,7 +100,7 @@ def test(manifest_path):
             installed = True
             checked("go","test","-v","-count=1","-timeout=660s","-run","^TestWindowsDualNativePeer$","./internal/serviceipc",
                 cwd=ROOT/"agent",env=env)
-            (OUT/"result.txt").write_text("PASS: native peer TCP/UDP, forced relay, membership withdrawal and adapter cleanup.\n")
+            (OUT/"result.txt").write_text("PASS: native peer TCP/UDP, transport fixture, membership withdrawal and adapter cleanup (see coordinator evidence for direct-path gate).\n")
         finally:
             if installed:
                 checked(PS,"-NoLogo","-NoProfile","-NonInteractive","-File",ROOT/"deploy/windows/uninstall-network-service.ps1",env=ps_env())
