@@ -64,3 +64,24 @@ prints dedicated adapter address-state diagnostics if binding still fails.
 A peer reports failure to the coordinator so the run need not wait the
 whole coordinator deadline. TCP/UDP transfer and actual game support
 are still open until a subsequent real runner passes.
+
+## Second dual-run infrastructure failure (2026-11-30)
+
+[Run 46361692990](https://github.com/xzcode/battle-ex/actions/runs/46361692990)
+built the coordinator and both native Windows agents. The temporary
+cloudflared process exited before the HTTPS endpoint was published.
+Neither Windows peer reached the native socket test. This does not
+establish whether the first run's Winsock bind problem is resolved.
+
+The next candidate makes three bounded tunnel startup attempts before
+publishing the encrypted manifest. Each attempt must return this run's
+identity over real external HTTPS, using a temporary health-only server
+that closes before the restricted proxy starts. Failed tunnel processes
+are terminated/reaped; the coordinator retains redacted startup
+diagnostics. A same-run unavailable marker lets waiting peers fail
+early when coordinator setup or manifest publication fails. The signed
+relay origin is never switched after publication. The retry path is
+covered by three Python tests (unreachable then healthy, wrong-run
+health rejected and all attempts cleaned up, and real loopback health
+server with denied application route). Actual Windows traffic,
+broadcast reception and game compatibility still require runner evidence.

@@ -51,6 +51,15 @@ def launch(name, args, env=None):
     processes.append(child)
     return child
 
+def stop_child(child):
+    if child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(timeout=6)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+
 def wait_for(desc, timeout, check):
     end = time.monotonic() + timeout
     while time.monotonic() < end and not stopped.is_set():
@@ -75,6 +84,78 @@ def http_json(origin, path, method="GET", body=None, token=None, context=None, w
             raise RuntimeError("unexpected fixture HTTP status")
         raw = response.read(1048576)
         return json.loads(raw) if raw else None
+
+def health_document():
+    return {"run": run_id, "attempt": attempt, "sha": sha}
+
+class TunnelProbe(http.server.BaseHTTPRequestHandler):
+    """Before starting the authority, expose only a harmless readiness document."""
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path != "/ci/health":
+            self.send_error(404)
+            return
+        raw = json.dumps(health_document()).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+def tunnel_diagnostic(name, child, error):
+    # Quick-tunnel logs are not application/API logs. Remove the public
+    # hostname before retaining a bounded diagnostic tail. No credentials
+    # are passed to cloudflared, and only the tunnel startup log is read.
+    path = OUT / (name + ".log")
+    raw = path.read_text(errors="replace") if path.exists() else ""
+    tail = re.sub(r"https://[a-z0-9-]+\.trycloudflare\.com", "<temporary-url>", raw)
+    with (OUT/"tunnel-diagnostics.log").open("a", encoding="utf-8") as out:
+        out.write(f"{name}: exit={child.poll()} {type(error).__name__}: {error}\n")
+        out.write("\n".join(tail.splitlines()[-24:])+"\n")
+
+def start_public_tunnel():
+    # Check actual HTTPS reachability, not just the provider announcing a
+    # hostname. Retry only BEFORE credentials/manifest are published;
+    # never silently switch a live fixture's signed relay origin.
+    probe = http.server.ThreadingHTTPServer(("127.0.0.1", 18080), TunnelProbe)
+    thread = threading.Thread(target=probe.serve_forever, daemon=True)
+    thread.start()
+    try:
+        for index in range(1, 4):
+            if stopped.is_set():
+                raise RuntimeError("fixture stopped")
+            name = f"tunnel-attempt-{index}"
+            cloud = launch(name, [ROOT/"ci-bin/cloudflared", "tunnel", "--no-autoupdate",
+                        "--protocol", "http2", "--url", "http://127.0.0.1:18080"])
+            def endpoint():
+                raw = (OUT/(name+".log")).read_text(errors="replace")
+                match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", raw)
+                if not match:
+                    return None
+                url = match.group(0)
+                try:
+                    return url if http_json(url,"/ci/health") == health_document() else None
+                except (OSError, urllib.error.URLError, ValueError):
+                    return None
+            try:
+                public = wait_for("reachable temporary HTTPS endpoint", 100, endpoint)
+                print(f"PASS: temporary HTTPS tunnel reachable (attempt {index})", flush=True)
+                return public
+            except RuntimeError as error:
+                tunnel_diagnostic(name, cloud, error)
+                stop_child(cloud)
+                processes.remove(cloud)
+                print(f"Temporary tunnel attempt {index} failed; retry before publishing manifest", flush=True)
+                if index < 3:
+                    stopped.wait(index*3)
+        raise RuntimeError("temporary tunnel unavailable after three bounded attempts")
+    finally:
+        probe.shutdown()
+        probe.server_close()
+        thread.join(timeout=3)
 
 def peer_public_keys(d):
     """Only public keys from the same workflow run/attempt; no private
@@ -202,12 +283,7 @@ def main():
         assert re.fullmatch(r"[a-f0-9]{64}", issuer)
         relay_secret.write_text(secrets.token_hex(32)+"\n")
         os.chmod(relay_secret, 0o600)
-        cloud = launch("tunnel", [ROOT/"ci-bin/cloudflared", "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://127.0.0.1:18080"])
-        def endpoint():
-            text = (OUT/"tunnel.log").read_text(errors="replace")
-            match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", text)
-            return match.group(0) if match else None
-        public = wait_for("temporary HTTPS endpoint", 90, endpoint)
+        public = start_public_tunnel()
         local_api = "https://127.0.0.1:18441"
         local_relay = "https://127.0.0.1:18442"
         tls = ssl.create_default_context(cafile=str(cert))
@@ -299,12 +375,7 @@ if __name__ == "__main__":
             server.shutdown()
             server.server_close()
         for p in reversed(processes):
-            if p.poll() is None:
-                p.terminate()
-                try: p.wait(timeout=6)
-                except subprocess.TimeoutExpired:
-                    p.kill()
-                    p.wait()
+            stop_child(p)
         for log in logs:
             log.close()
         (OUT/"exit-code.txt").write_text(str(code)+"\n")

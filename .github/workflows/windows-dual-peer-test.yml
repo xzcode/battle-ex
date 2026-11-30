@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/windows-dual-peer-test.yml'
       - 'scripts/test-dual-coordinator.py'
+      - 'scripts/test-dual-coordinator-unit.py'
       - 'scripts/test-windows-dual-peer.py'
       - 'scripts/ci-dual-proxy/**'
       - 'agent/internal/serviceipc/windows_dual_test.go'
@@ -52,7 +53,10 @@ jobs:
             -o ci-bin/cloudflared
           echo '56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf  ci-bin/cloudflared' | sha256sum --check
           chmod 755 ci-bin/cloudflared
+      - name: Test bounded tunnel bootstrap retry
+        run: python scripts/test-dual-coordinator-unit.py
       - name: Start isolated coordinator and wait for encrypted manifest
+        id: setup
         shell: bash
         run: |
           mkdir -p artifacts/dual-coordinator
@@ -69,6 +73,7 @@ jobs:
           echo 'Timed out waiting for fixture setup' >&2
           exit 1
       - uses: actions/upload-artifact@v4
+        id: manifest
         with:
           name: dual-endpoint-${{ github.run_attempt }}
           path: artifacts/dual-coordinator/endpoint.json
@@ -102,6 +107,19 @@ jobs:
               done
             fi
           fi
+      - name: Mark unavailable coordinator setup
+        if: failure() && steps.manifest.outcome != 'success'
+        shell: bash
+        run: |
+          mkdir -p artifacts/dual-coordinator
+          echo 'Coordinator setup failed; no usable fixture manifest.' > artifacts/dual-coordinator/unavailable.txt
+      - uses: actions/upload-artifact@v4
+        if: failure() && steps.manifest.outcome != 'success'
+        with:
+          name: dual-coordinator-unavailable-${{ github.run_attempt }}
+          path: artifacts/dual-coordinator/unavailable.txt
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -110,6 +128,7 @@ jobs:
             artifacts/dual-coordinator/result.json
             artifacts/dual-coordinator/coordinator.log
             artifacts/dual-coordinator/exit-code.txt
+            artifacts/dual-coordinator/tunnel-diagnostics.log
           if-no-files-found: warn
           retention-days: 7
   native-peer:
@@ -159,6 +178,10 @@ jobs:
           do {
             gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -n "dual-endpoint-$env:GITHUB_RUN_ATTEMPT" -D $dest 2>$null
             if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $dest "endpoint.json"))) { exit 0 }
+            gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -n "dual-coordinator-unavailable-$env:GITHUB_RUN_ATTEMPT" -D $dest 2>$null
+            if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $dest "unavailable.txt"))) {
+              throw "Coordinator setup failed; no native peer test was run"
+            }
             Start-Sleep -Seconds 5
           } while ((Get-Date) -lt $deadline)
           throw "Timed out waiting for this run's fixture manifest"

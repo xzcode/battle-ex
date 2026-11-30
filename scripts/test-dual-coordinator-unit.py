@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Test bootstrap retries without a public tunnel or real game accounts."""
+import importlib.util
+import os
+import pathlib
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+
+HERE = pathlib.Path(__file__).resolve().parent
+with patch.dict(os.environ, {
+    "GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux",
+    "GITHUB_REPOSITORY": "xzcode/battle-ex", "GITHUB_REF": "refs/heads/master",
+    "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": "a" * 40,
+}):
+    spec = importlib.util.spec_from_file_location("coordinator", HERE / "test-dual-coordinator.py")
+    coordinator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(coordinator)
+
+URL = "https://ci-test-example.trycloudflare.com"
+
+class BootstrapTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(coordinator.processes.clear)
+        self.addCleanup(coordinator.stopped.clear)
+        coordinator.processes.clear()
+        coordinator.stopped.clear()
+        self.out = pathlib.Path(self.temp.name)
+        self.children = []
+
+    def fake_launch(self, name, args):
+        child = MagicMock()
+        child.poll.return_value = None
+        self.children.append(child)
+        coordinator.processes.append(child)
+        (self.out / (name + ".log")).write_text("announced " + URL + "\n")
+        return child
+
+    def run_bootstrap(self, health):
+        with patch.object(coordinator, "OUT", self.out), \
+             patch.object(coordinator.http.server, "ThreadingHTTPServer") as server, \
+             patch.object(coordinator, "launch", side_effect=self.fake_launch), \
+             patch.object(coordinator, "http_json", side_effect=health), \
+             patch.object(coordinator.stopped, "wait", return_value=False), \
+             patch.object(coordinator, "wait_for") as wait:
+            def check_once(desc, timeout, check):
+                value = check()
+                if not value:
+                    raise RuntimeError("fixture startup failure")
+                return value
+            wait.side_effect = check_once
+            try:
+                return coordinator.start_public_tunnel()
+            finally:
+                server.return_value.shutdown.assert_called_once()
+                server.return_value.server_close.assert_called_once()
+
+    def test_announced_url_requires_health_and_retries(self):
+        calls = []
+        def health(origin, path):
+            self.assertEqual(origin, URL)
+            self.assertEqual(path, "/ci/health")
+            calls.append(origin)
+            if len(calls) == 1:
+                raise OSError("unreachable")
+            return coordinator.health_document()
+        self.assertEqual(self.run_bootstrap(health), URL)
+        self.assertEqual(len(self.children), 2)
+        self.children[0].terminate.assert_called_once()
+        self.children[1].terminate.assert_not_called()
+        self.assertEqual(coordinator.processes, [self.children[1]])
+        diagnostic = (self.out / "tunnel-diagnostics.log").read_text()
+        self.assertIn("<temporary-url>", diagnostic)
+        self.assertNotIn(URL, diagnostic)
+
+    def test_wrong_run_never_accepted_and_all_failed_children_stopped(self):
+        with self.assertRaisesRegex(RuntimeError, "three bounded attempts"):
+            self.run_bootstrap(lambda origin, path: {"run": "999"})
+        self.assertEqual(len(self.children), 3)
+        self.assertEqual(coordinator.processes, [])
+        for child in self.children:
+            child.terminate.assert_called_once()
+
+    def test_health_probe_real_loopback_socket(self):
+        server = coordinator.http.server.ThreadingHTTPServer(("127.0.0.1", 0), coordinator.TunnelProbe)
+        import threading
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            origin = "http://127.0.0.1:" + str(server.server_address[1])
+            self.assertEqual(coordinator.http_json(origin, "/ci/health"), coordinator.health_document())
+            with self.assertRaises(coordinator.urllib.error.HTTPError) as caught:
+                coordinator.http_json(origin, "/api/v1/register")
+            self.assertEqual(caught.exception.code, 404)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+
+if __name__ == "__main__":
+    unittest.main()
