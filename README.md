@@ -29,6 +29,8 @@ The [M10 scoped activity-write follow-up](docs/M10_SCOPED_ACTIVITY.md) advances 
 
 The [M10 independent matching worker follow-up](docs/M10_SCOPED_MATCH_WORKERS.md) advances split storage to protocol 5 and assigns queued matches in independent game/mode/region transactions, with account fencing and indexed maintenance checks. Offline upgrade is required for earlier split databases.
 
+The [M10 scoped network-write follow-up](docs/M10_SCOPED_NETWORK_WRITES.md) advances split storage to protocol 6 with block-probed unique subnets, relay-local reservation fencing, room-local signed lease issuance and scheduled quarantine reclamation. Older split databases require the documented offline upgrade.
+
 ## Product scope
 
 Windows-first desktop client (Tauri 2 + Vue 3 + TypeScript), game lobby, private/public rooms, player readiness, invite, local game launch, network diagnostics, regional relay selection and configurable LAN discovery. Initial compatibility targets: Warcraft III, Red Alert 2 and CS 1.6; exact editions and versions require real-game verification. Users supply legally acquired games; no bundled game binaries, keys, assets or unauthorized bypass.

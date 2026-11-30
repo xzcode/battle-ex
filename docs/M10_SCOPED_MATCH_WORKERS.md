@@ -142,3 +142,5 @@ is claimed.
 - Recursive no-class checks passed for 54 worker, 32 ranked-worker and
   22 upgrade-fixture documents. Full exact-commit Windows and business
   CI remains a release gate. No production database was migrated.
+
+The subsequent [schema-6 scoped network-write upgrade](M10_SCOPED_NETWORK_WRITES.md) supersedes schema-5 deployment instructions and removes the split network issuance fallback.

@@ -103,6 +103,8 @@ public final class LobbySocket implements WebSocketHandler {
 
     // Keep session expiration active even when there are no live WebSockets.
     // Spring's scheduling thread is separate from Reactor Netty.
+    @Scheduled(fixedDelay=5000)
+    public Mono<Void> reclaimNetworks(){return workerEnabled?work.reclaimNetworks():Mono.empty();}
     @Scheduled(fixedDelay=1000)
     public Mono<Void> sweep() { return workerEnabled?work.workerTick(platform,partitions):Mono.empty(); }
 }

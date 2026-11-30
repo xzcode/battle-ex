@@ -39,8 +39,8 @@ import static com.mongodb.client.model.Filters.*;
 final class SplitAuthority implements AutoCloseable {
     private static final String ID="battle-authority-v2",LEGACY="battle-authority-v1";
     private static final String META="authority_meta",JOURNAL="outbox_events";
-    private static final int SCHEMA=5,MAX_DELTA=4096;
-    private static final Set<String> INDEPENDENT=Set.of("rooms","relay_nodes","relay_generations","network_devices","relay_samples","matchmaking_tickets");
+    private static final int SCHEMA=6,MAX_DELTA=4096;
+    private static final Set<String> INDEPENDENT=Set.of("rooms","relay_nodes","relay_generations","network_devices","relay_samples","matchmaking_tickets","network_allocations","network_revisions","network_quarantine");
     private static final String METRICS="relay_metrics";
     private static final Duration TIMEOUT=Duration.ofSeconds(12);
     private static final TransactionOptions TX=TransactionOptions.builder()
@@ -58,6 +58,7 @@ final class SplitAuthority implements AutoCloseable {
     final SplitReadModels reads;
     final SplitActivityWrites activity;
     final SplitMatchWorker matching;
+    final SplitNetworkWrites networking;
     private final String fingerprint;
     private final boolean migrate;
     private final AtomicReference<Cached> cache=new AtomicReference<>();
@@ -65,16 +66,16 @@ final class SplitAuthority implements AutoCloseable {
     private final Sinks.Many<LobbyNotice> notifications=Sinks.many().multicast().directBestEffort();
     private volatile Disposable watcher,roomWatcher,ticketWatcher;
     private final LongAdder attempts=new LongAdder(),commits=new LongAdder(),retriesCount=new LongAdder(),
-            cacheHits=new LongAdder(),fullLoads=new LongAdder(),deltaLoads=new LongAdder(),changedRows=new LongAdder(),projectedReads=new LongAdder(),scopedRoomWrites=new LongAdder(),scopedRelayWrites=new LongAdder(),leaseReads=new LongAdder(),scopedSnapshots=new LongAdder(),snapshotFallbacks=new LongAdder(),scopedAdmissions=new LongAdder(),scopedQueueWrites=new LongAdder(),activityFallbacks=new LongAdder(),scopedMatchAssignments=new LongAdder(),maintenanceRuns=new LongAdder(),maintenanceSkips=new LongAdder();
+            cacheHits=new LongAdder(),fullLoads=new LongAdder(),deltaLoads=new LongAdder(),changedRows=new LongAdder(),projectedReads=new LongAdder(),scopedRoomWrites=new LongAdder(),scopedRelayWrites=new LongAdder(),leaseReads=new LongAdder(),scopedSnapshots=new LongAdder(),snapshotFallbacks=new LongAdder(),scopedAdmissions=new LongAdder(),scopedQueueWrites=new LongAdder(),activityFallbacks=new LongAdder(),scopedMatchAssignments=new LongAdder(),maintenanceRuns=new LongAdder(),maintenanceSkips=new LongAdder(),scopedAllocations=new LongAdder(),scopedRenewals=new LongAdder(),reclaimedAllocations=new LongAdder();
     ClusterAuthority.StorageMetrics metrics(){
         Cached c=cache.get();
         return new ClusterAuthority.StorageMetrics("mongo-split",c==null?0:c.version(),attempts.sum(),commits.sum(),
-                retriesCount.sum(),cacheHits.sum(),fullLoads.sum(),deltaLoads.sum(),changedRows.sum(),projectedReads.sum(),scopedRoomWrites.sum(),scopedRelayWrites.sum(),leaseReads.sum(),scopedSnapshots.sum(),snapshotFallbacks.sum(),scopedAdmissions.sum(),scopedQueueWrites.sum(),activityFallbacks.sum(),scopedMatchAssignments.sum(),maintenanceRuns.sum(),maintenanceSkips.sum());
+                retriesCount.sum(),cacheHits.sum(),fullLoads.sum(),deltaLoads.sum(),changedRows.sum(),projectedReads.sum(),scopedRoomWrites.sum(),scopedRelayWrites.sum(),leaseReads.sum(),scopedSnapshots.sum(),snapshotFallbacks.sum(),scopedAdmissions.sum(),scopedQueueWrites.sum(),activityFallbacks.sum(),scopedMatchAssignments.sum(),maintenanceRuns.sum(),maintenanceSkips.sum(),scopedAllocations.sum(),scopedRenewals.sum(),reclaimedAllocations.sum());
     }
     SplitAuthority(MongoClient client,MongoDatabase db,Platform platform,NetworkAuthority network,ObjectMapper json,String fingerprint,boolean migrate){
         this.client=client;this.db=db.withReadPreference(ReadPreference.primary()).withWriteConcern(WriteConcern.MAJORITY);this.platform=platform;this.network=network;this.json=json;
         this.schema=new SplitSchema(json);this.fingerprint=fingerprint;this.migrate=migrate;
-        this.reads=new SplitReadModels(this,platform);this.activity=new SplitActivityWrites(this,platform);this.matching=new SplitMatchWorker(this,platform);
+        this.reads=new SplitReadModels(this,platform);this.activity=new SplitActivityWrites(this,platform);this.matching=new SplitMatchWorker(this,platform);this.networking=new SplitNetworkWrites(this,network);
     }
     MongoCollection<Document> col(String name){return db.getCollection(name).withReadPreference(ReadPreference.primary()).withWriteConcern(WriteConcern.MAJORITY);}
     private static Mono<Void> done(Publisher<?> p){return Mono.from(p).then();}
@@ -131,6 +132,8 @@ final class SplitAuthority implements AutoCloseable {
             Map.entry("matches",Indexes.ascending("data.state","data.resultDeadline")),
             Map.entry("audit_logs",Indexes.descending("ordinal")),
             Map.entry("relay_metrics",Indexes.ascending("node","minute")),
+            Map.entry("network_allocations",Indexes.ascending("data.leaseExpiry","data.reservedConnections")),
+            Map.entry("network_quarantine",Indexes.ascending("data")),
             Map.entry("replays",Indexes.compoundIndex(Indexes.ascending("data.matchId","data.createdAt","_id"))),
             Map.entry("match_consents",Indexes.ascending("data.matchId","data.userId")),
             Map.entry("matches",Indexes.ascending("data.state","data.startedAt")),
@@ -195,7 +198,7 @@ final class SplitAuthority implements AutoCloseable {
 
     }
     private Mono<Cached> upgradeOrLoad(ClientSession session,Document m){
-        if(Set.of(2,3,4).contains(m.getInteger("schema"))&&fingerprint.equals(m.getString("configuration"))){
+        if(Set.of(2,3,4,5).contains(m.getInteger("schema"))&&fingerprint.equals(m.getString("configuration"))){
             int previousSchema=m.getInteger("schema");
             if(!migrate)return Mono.error(new IllegalStateException("schema "+previousSchema+" authority present; explicit offline migration required"));
             long before=number(m,"version");
@@ -495,7 +498,7 @@ final class SplitAuthority implements AutoCloseable {
                 .map(rows->new RelayDirectory.History(node,retention,rows,true));
         });
     }
-    private Mono<List<NetworkAuthority.Device>> currentDevices(ClientSession s,RoomDirectory.RoomView room,long now){
+    Mono<List<NetworkAuthority.Device>> currentDevices(ClientSession s,RoomDirectory.RoomView room,long now){
         List<String> ids=room.members().stream().map(v->v.userId().toString()).toList();
         return Flux.from(col("network_devices").find(s,and(in("_id",ids),gt("data.seen",now-network.deviceHeartbeatSeconds()))))
             .map(d->value(d,NetworkAuthority.Device.class)).collectList().flatMap(devices->
@@ -530,47 +533,15 @@ final class SplitAuthority implements AutoCloseable {
         });
     }
     Mono<Optional<NetworkAuthority.SignedSnapshot>> fastSnapshot(String token,String nonce,Map<String,Integer> measurements,Scheduler worker){
-        return Mono.defer(()->{
-            network.validateSnapshotNonce(nonce);
-            return scoped(transaction(s->metadata(s).flatMap(meta->session(s,token)).flatMap(actor->{
-                String id=actor.user().id().toString();
-                long now=Instant.now().getEpochSecond();
-                return optionalValue(s,"network_devices",id,NetworkAuthority.Device.class).flatMap(device->{
-                    if(device.isEmpty()||!device.get().session().equals(actor.digest()))return Mono.error(new SecurityException("enroll this device first"));
-                    return Mono.from(col("rooms").find(s,eq("data.view.members.userId",id)).first())
-                        .map(d->value(d,RoomDirectory.StoredRoom.class).view()).flatMap(room->
-                            optionalValue(s,"network_allocations",room.networkId().toString(),NetworkAuthority.RoomState.class).flatMap(allocation->{
-                                if(allocation.isEmpty())return Mono.just(Optional.<NetworkAuthority.SignedSnapshot>empty());
-                                var state=allocation.get();
-                                var prior=device.get();
-                                var refreshed=new NetworkAuthority.Device(prior.userId(),prior.session(),prior.identity(),prior.wireguard(),now);
-                                var sample=network.validatedProbeSample(measurements,now);
-                                return currentDevices(s,room,now).flatMap(devices->{
-                                    var active=new ArrayList<>(devices.stream().filter(d->!d.userId().equals(refreshed.userId())).toList());
-                                    active.add(refreshed);
-                                    return optionalValue(s,"relay_generations",state.relayNode(),Long.class).flatMap(generation->
-                                        Flux.from(col("relay_nodes").find(s)).collectMap(d->d.getString("_id"),d->value(d,RelayDirectory.Live.class))
-                                        .flatMap(live->Flux.from(col("relay_samples").find(s,in("_id",active.stream().map(NetworkAuthority.Device::session).toList())))
-                                            .collectMap(d->d.getString("_id"),d->value(d,RelayDirectory.Sample.class))
-                                            .flatMap(probes->{
-                                                if(sample!=null)probes.put(actor.digest(),sample);
-                                                // Sign off the Netty/driver callback threads. Reuse
-                                                // cannot create or extend the committed lease.
-                                                return Mono.fromCallable(()->network.reuseStoredSnapshot(room,state,refreshed,active,nonce,now,
-                                                        generation.orElse(0L),live,probes)).subscribeOn(worker).flatMap(result->{
-                                                    if(result.isEmpty())return Mono.just(result);
-                                                    Mono<Void> write=prior.equals(refreshed)?Mono.empty():done(col("network_devices").replaceOne(s,
-                                                            and(eq("_id",id),eq("data.session",actor.digest())),schema.entityRow(id,refreshed)));
-                                                    if(sample!=null)write=write.then(done(col("relay_samples").replaceOne(s,eq("_id",actor.digest()),
-                                                            schema.entityRow(actor.digest(),sample),new ReplaceOptions().upsert(true))));
-                                                    return write.thenReturn(result);
-                                                });
-                                            })));
-                                });
-                            })).defaultIfEmpty(Optional.empty());
-                });
-            }))).doOnNext(r->{if(r.isPresent())scopedSnapshots.increment();else snapshotFallbacks.increment();});
+        return networking.issue(token,nonce,measurements,worker).map(result->{
+            if(result.allocated())scopedAllocations.increment();
+            else if(result.changed())scopedRenewals.increment();
+            else scopedSnapshots.increment();
+            return Optional.of(result.snapshot());
         });
+    }
+    Mono<Void> reclaimNetworks(){
+        return networking.reclaim().doOnNext(reclaimedAllocations::add).then();
     }
     Mono<Platform.User> authenticatedUser(String token){return projection(token,(s,u)->Mono.just(u.user()));}
     Mono<Competition.Leaderboard> leaderboard(String token,String game,int offset,int limit){

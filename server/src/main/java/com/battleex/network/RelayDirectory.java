@@ -299,6 +299,7 @@ public final class RelayDirectory {
         return true;
     }
     private static Double storedScore(Node n,List<String> sessions,long now,Map<String,Live> observed,Map<String,Sample> probes){
+        if(sessions.isEmpty())return null;
         double total=0,worst=0;
         for(String session:sessions){
             Sample sample=probes.get(session);
@@ -328,21 +329,26 @@ public final class RelayDirectory {
     }
     String select(String current,long changedAt,List<String> sessions,boolean waiting,long now,
                   Map<String,Integer> reserved,int demand,int priorReservation,boolean capacityAware){
+        return selectStored(current,changedAt,sessions,waiting,now,reserved,demand,priorReservation,capacityAware,live,samples);
+    }
+    String selectStored(String current,long changedAt,List<String> sessions,boolean waiting,long now,
+                  Map<String,Integer> reserved,int demand,int priorReservation,boolean capacityAware,
+                  Map<String,Live> observed,Map<String,Sample> probes){
         Node previous=current==null?null:nodes.get(current);
-        boolean keep=previous!=null&&healthy(previous,now)&&(!capacityAware||hasCapacity(previous,current,reserved,demand,priorReservation));
-        List<Node> eligible=nodes.values().stream().filter(n->healthy(n,now))
-                .filter(n->capacityAware?hasCapacity(n,current,reserved,demand,priorReservation):n==previous||connections(n)<n.config().maxConnections()).toList();
+        boolean keep=previous!=null&&healthyStored(previous,observed.get(previous.config().id()),now)&&(!capacityAware||hasCapacity(previous,current,reserved,demand,priorReservation,observed));
+        List<Node> eligible=nodes.values().stream().filter(n->healthyStored(n,observed.get(n.config().id()),now))
+                .filter(n->capacityAware?hasCapacity(n,current,reserved,demand,priorReservation,observed):n==previous||storedConnections(n,observed)<n.config().maxConnections()).toList();
         if(eligible.isEmpty())return null;
         Comparator<Node> fallback=Comparator.comparingInt((Node n)->n.config().priority())
-                .thenComparingDouble(n->(double)Math.max(connections(n),reserved.getOrDefault(n.config().id(),0))/n.config().maxConnections()).thenComparing(n->n.config().id());
+                .thenComparingDouble(n->(double)Math.max(storedConnections(n,observed),reserved.getOrDefault(n.config().id(),0))/n.config().maxConnections()).thenComparing(n->n.config().id());
         Node best=eligible.stream().min(fallback).orElseThrow();
         // Only compare measurements when all healthy candidates have fresh reports
         // from all active room devices. Missing samples are not zero latency.
-        boolean measured=dynamic&&!sessions.isEmpty()&&eligible.stream().allMatch(n->score(n,sessions,now)!=null);
-        if(measured)best=eligible.stream().min(Comparator.comparingDouble((Node n)->score(n,sessions,now)).thenComparing(fallback)).orElseThrow();
+        boolean measured=dynamic&&!sessions.isEmpty()&&eligible.stream().allMatch(n->storedScore(n,sessions,now,observed,probes)!=null);
+        if(measured)best=eligible.stream().min(Comparator.comparingDouble((Node n)->storedScore(n,sessions,now,observed,probes)).thenComparing(fallback)).orElseThrow();
         if(!keep)return best.config().id();
         if(best==previous||!measured)return current;
-        double before=score(previous,sessions,now),after=score(best,sessions,now);
+        double before=storedScore(previous,sessions,now,observed,probes),after=storedScore(best,sessions,now,observed,probes);
         // A reported unreachable selected node can fail over even during a match;
         // routine quality-based migrations occur only while waiting and after cooldown.
         if(before>=5000&&after<5000&&now-changedAt>=5)return best.config().id();
@@ -350,14 +356,19 @@ public final class RelayDirectory {
         return current;
     }
 
-    private boolean hasCapacity(Node n,String current,Map<String,Integer> reserved,int demand,int priorReservation){
+    private boolean hasCapacity(Node n,String current,Map<String,Integer> reserved,int demand,int priorReservation,Map<String,Live> observed){
         int other=reserved.getOrDefault(n.config().id(),0);
         boolean same=n.config().id().equals(current);
         // Heartbeat connections include existing reservations in use. Do not
         // count them twice, but do account for the new room's worst-case pairs.
-        long used=same?Math.max((long)other+demand,(long)connections(n)+Math.max(0,demand-priorReservation))
-                :(long)Math.max(other,connections(n))+demand;
+        long used=same?Math.max((long)other+demand,(long)storedConnections(n,observed)+Math.max(0,demand-priorReservation))
+                :(long)Math.max(other,storedConnections(n,observed))+demand;
         return used<=n.config().maxConnections();
+    }
+
+    private static int storedConnections(Node n,Map<String,Live> observed){
+        Live l=observed.get(n.config().id());
+        return l==null?0:l.stats().connections();
     }
 
     static boolean validURL(String value){

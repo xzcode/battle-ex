@@ -196,6 +196,40 @@ public final class NetworkAuthority {
                 room.state()==RoomDirectory.State.WAITING,now,observed,samples,capacityAware,demand))return Optional.empty();
         return Optional.of(signSnapshot(room,state,device,ordered,nonce,now,relays.storedCandidates(observed,now)));
     }
+    public int subnetPoolSize(){return pool;}
+    public long quarantineSeconds(){return MAX_LEASE_SECONDS;}
+    public boolean capacityReservations(){return capacityAware;}
+    public record AllocationPlan(RoomState state,SignedSnapshot snapshot){}
+    /**
+     * Pure network decision using an authenticated room-local database view.
+     * Callers must atomically fence the room and chosen relay generation,
+     * enforce unique subnet ownership, and commit before returning the grant.
+     */
+    public AllocationPlan planStoredSnapshot(RoomDirectory.RoomView room,RoomState old,Device device,
+            List<Device> active,String nonce,long now,int subnet,long previousRevision,
+            Map<String,Long> generations,Map<String,RelayDirectory.Live> observed,
+            Map<String,RelayDirectory.Sample> probes,Map<String,Integer> reserved){
+        validateSnapshotNonce(nonce);
+        if(!clustered||room==null||active.size()>65)throw new IllegalStateException("invalid scoped network context");
+        var ordered=active.stream().sorted(Comparator.comparing(d->d.userId().toString())).toList();
+        if(!ordered.contains(device))throw new SecurityException("device missing from room");
+        int demand=capacityAware?ordered.size()*(ordered.size()-1):0;
+        String selected=relays.selectStored(old==null?null:old.relayNode(),old==null?0:old.changedAt(),
+                ordered.stream().map(Device::session).toList(),room.state()==RoomDirectory.State.WAITING,now,
+                reserved,demand,old==null||old.leaseExpiry()<=now?0:old.reservedConnections(),capacityAware,observed,probes);
+        if(selected==null)throw new NoRelay();
+        long generation=generations.getOrDefault(selected,0L);
+        if(generation<=0)throw new IllegalStateException("relay generation missing");
+        String fingerprint=roomFingerprint(room,ordered,selected,generation);
+        RoomState next=old;
+        if(old==null||!old.fingerprint().equals(fingerprint)||old.reservedConnections()!=demand||
+                old.leaseExpiry()<=now+Math.min(20,leaseSeconds/3)){
+            int slot=old==null?subnet:old.subnet();
+            if(slot<0||slot>=pool)throw new IllegalStateException("invalid allocated subnet");
+            next=buildRoomState(room,old,slot,selected,fingerprint,demand,Math.addExact(previousRevision,1),now);
+        }
+        return new AllocationPlan(next,signSnapshot(room,next,device,ordered,nonce,now,relays.storedCandidates(observed,now)));
+    }
     private SignedSnapshot signSnapshot(RoomDirectory.RoomView room,RoomState state,Device device,List<Device> active,
             String nonce,long now,List<RelayDirectory.Candidate> candidates){
         List<Peer> peers=new ArrayList<>();
@@ -303,10 +337,17 @@ public final class NetworkAuthority {
                 active.stream().map(Device::session).toList(),
                 room.state()==com.battleex.room.RoomDirectory.State.WAITING,now,reservations(room.networkId(),now),demand,old==null||old.leaseExpiry()<=now?0:old.reservedConnections(),capacityAware);
         if(selected==null)throw new NoRelay();
-        long changedAt=old==null||!selected.equals(old.relayNode())?now:old.changedAt();
         String fingerprint=roomFingerprint(room,active,selected,relays.generation(selected));
         if(old!=null&&old.fingerprint().equals(fingerprint)&&old.reservedConnections()==demand&&old.leaseExpiry()>now+Math.min(20,leaseSeconds/3))return old;
         int subnet=old==null?allocate(now):old.subnet();
+        long revision=revisions.merge(room.networkId(),1L,Long::sum);
+        var next=buildRoomState(room,old,subnet,selected,fingerprint,demand,revision,now);
+        networks.put(room.networkId(),next);
+        return next;
+    }
+    private RoomState buildRoomState(RoomDirectory.RoomView room,RoomState old,int subnet,String selected,
+                                     String fingerprint,int demand,long revision,long now){
+        long changedAt=old==null||!selected.equals(old.relayNode())?now:old.changedAt();
         var addresses=new HashMap<UUID,Integer>();
         if(old!=null)for(var m:room.members()){
             Integer assigned=old.addresses().get(m.userId());if(assigned!=null)addresses.put(m.userId(),assigned);
@@ -316,10 +357,7 @@ public final class NetworkAuthority {
             if(host>=255)throw new IllegalStateException("room IPv4 addresses exhausted");
             addresses.put(m.userId(),host);
         }
-        long revision=revisions.merge(room.networkId(),1L,Long::sum);
-        var next=new RoomState(subnet,fingerprint,revision,now+leaseSeconds,Map.copyOf(addresses),selected,changedAt,demand);
-        networks.put(room.networkId(),next);
-        return next;
+        return new RoomState(subnet,fingerprint,revision,now+leaseSeconds,Map.copyOf(addresses),selected,changedAt,demand);
     }
     private static String roomFingerprint(RoomDirectory.RoomView room,List<Device> active,String node,long generation){
         return node+":"+generation+":"+room.membershipRevision()+":"+String.join(",",active.stream()

@@ -40,14 +40,15 @@ public final class NetworkApi {
     Mono<ResponseEntity<NetworkAuthority.SignedSnapshot>> snapshot(@RequestHeader(value="Authorization",required=false)String auth,
                                                                     @RequestBody SnapshotRequest req) {
         String token=Api.bearer(auth);
-        return work.fastSnapshot(token,req.nonce(),req.relayMeasurements()).flatMap(cached->{
+        return work.fastSnapshot(token,req.nonce(),req.relayMeasurements()).<ResponseEntity<NetworkAuthority.SignedSnapshot>>flatMap(cached->{
             if(cached.isPresent())return Mono.just(ResponseEntity.ok(cached.get()));
-            return work.state(() -> {
+            return work.<ResponseEntity<NetworkAuthority.SignedSnapshot>>state(() -> {
                 try { return ResponseEntity.ok(authority.snapshot(token,req.nonce(),req.relayMeasurements())); }
                 catch (NetworkAuthority.NoRoom e) { return ResponseEntity.noContent().build(); }
                 catch (NetworkAuthority.NoRelay e) { return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build(); }
             });
-        });
+        }).onErrorResume(NetworkAuthority.NoRoom.class,e->Mono.just(ResponseEntity.noContent().build()))
+          .onErrorResume(NetworkAuthority.NoRelay.class,e->Mono.just(ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build()));
     }
     @PostMapping("/disconnect") @ResponseStatus(HttpStatus.NO_CONTENT)
     Mono<Void> disconnect(@RequestHeader(value="Authorization",required=false)String auth) {

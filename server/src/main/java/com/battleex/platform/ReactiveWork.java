@@ -67,6 +67,7 @@ public final class ReactiveWork implements DisposableBean {
     public Mono<com.battleex.network.RelayDirectory.History> relayHistory(com.battleex.network.NetworkAuthority n,String token,String node){return cluster.relayHistory(n,token,node,state);}
     public Mono<Platform.User> authenticatedUser(Platform p,String token){return cluster.authenticatedUser(p,token,state);}
     public Mono<java.util.Optional<com.battleex.network.NetworkAuthority.SignedSnapshot>> fastSnapshot(String token,String nonce,java.util.Map<String,Integer> measurements){return cluster.fastSnapshot(token,nonce,measurements,state);}
+    public Mono<Void> reclaimNetworks(){return cluster.reclaimNetworks();}
     public boolean persistent(){return cluster.enabled();}
     public Flux<Long> lobbyTicks(java.util.UUID user){return cluster.splitMode()?Flux.merge(Flux.just(0L),cluster.notifications(user),Flux.interval(java.time.Duration.ofSeconds(5))):Flux.interval(java.time.Duration.ZERO,java.time.Duration.ofSeconds(1));}
 

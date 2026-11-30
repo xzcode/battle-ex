@@ -26,9 +26,10 @@ writeFileSync(directoryFile,JSON.stringify([
  {id:'relay-test',region:'test',relayURL:'wss://127.0.0.1:19444/relay/v1',stunURL:'stun:127.0.0.1:3478',secretFile,priority:0,maxConnections:2,bytesPerSecond:10000000},
  {id:'relay-backup',region:'test',relayURL:'wss://127.0.0.1:19445/relay/v1',stunURL:'stun:127.0.0.1:3479',secretFile:secret2File,priority:1,maxConnections:2,bytesPerSecond:10000000}
 ]),{mode:0o600})
-const env={...process.env,BATTLE_BIND:'127.0.0.1',BATTLE_PORT:'0',BATTLE_STATE_MODE:process.env.BATTLE_TEST_STATE_MODE||'mongo',
+const leaseRenewTest=process.env.BATTLE_SCOPED_LEASE_TEST==='true'
+const env={...process.env,BATTLE_NETWORK_LEASE_SECONDS:leaseRenewTest?'30':'840',BATTLE_BIND:'127.0.0.1',BATTLE_PORT:'0',BATTLE_STATE_MODE:process.env.BATTLE_TEST_STATE_MODE||'mongo',
  BATTLE_NETWORK_ISSUER_KEY_FILE:issuerFile,BATTLE_NETWORK_RELAY_DIRECTORY_FILE:directoryFile,
- BATTLE_NETWORK_RELAY_URL:'',BATTLE_NETWORK_RELAY_SECRET_FILE:'',BATTLE_NETWORK_ICE:'false',BATTLE_NETWORK_INSTANCE_FENCE:'true',BATTLE_NETWORK_CAPACITY_RESERVATIONS:'true',BATTLE_NETWORK_POOL_SUBNETS:'16384',BATTLE_MATCH_SCHEDULING:'inline',BATTLE_MATCH_WORKER_ENABLED:'false',BATTLE_MODERATION_KEY_SHA256:'',BATTLE_OPERATIONS_ROOT_USERS:'',BATTLE_COMPETITION_RESULT_ISSUER:'',BATTLE_COMPETITION_RANKED_GAMES:''}
+ BATTLE_NETWORK_RELAY_URL:'',BATTLE_NETWORK_RELAY_SECRET_FILE:'',BATTLE_NETWORK_ICE:'false',BATTLE_NETWORK_INSTANCE_FENCE:'true',BATTLE_NETWORK_CAPACITY_RESERVATIONS:'true',BATTLE_NETWORK_POOL_SUBNETS:'16384',BATTLE_MATCH_SCHEDULING:'worker',BATTLE_MATCH_WORKER_ENABLED:'false',BATTLE_MODERATION_KEY_SHA256:'',BATTLE_OPERATIONS_ROOT_USERS:'',BATTLE_COMPETITION_RESULT_ISSUER:'',BATTLE_COMPETITION_RANKED_GAMES:''}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms))
 async function until(fn,desc,timeout=15000){
  const end=Date.now()+timeout
@@ -114,10 +115,10 @@ const auth=(s,lease,key,instance,status=204)=>api(s,'/network/relay/authorize',{
 const makeHB=node=>({node,instance:randomBytes(16).toString('hex'),draining:false,stats:{connections:0,ingress_bytes:100,egress_bytes:200,dropped_packets:0}})
 let A,B
 try{
- A=await start();B=await start()
+ A=await start();B=await start({BATTLE_MATCH_WORKER_ENABLED:"true"})
  const users=[]
  for(let i=0;i<6;i++)users.push(await account(i%2?A:B,'r'+i))
- const [a,b,c,d,e,f]=users
+ let [a,b,c,d,e,f]=users
  async function makeRoom(first,second,name){
   const room=await api(A,'/rooms',u(first,{body:{name,gameId:'custom',capacity:2,visibility:'PRIVATE'},status:201}))
   const invite=await api(B,'/rooms/'+room.id+'/invitation',u(first))
@@ -140,10 +141,20 @@ try{
   assert.equal(x.peers[0].lease,y.peers[0].lease)
   return [x,y,leaseOf(x.peers[0])]
  }
- const [sa,sb,l1]=await snapshots(a,b)
+ const allocationFence=version()
+ // Two rooms independently attempt the same preferred relay. The per-node
+ // reservation fence forces one to retry against the committed reservation.
+ let [first,second]=await Promise.all([snapshots(a,b),snapshots(c,d)])
+ if(first[0].relayNode==='relay-backup'){
+  ;[first,second]=[second,first]
+  ;[a,b,c,d]=[c,d,a,b]
+  ;[rooms[0],rooms[1]]=[rooms[1],rooms[0]]
+ }
+ const [sa,sb,l1]=first,[sc,sd,l2]=second
  assert.equal(sa.relayNode,'relay-test')
- const [sc,sd,l2]=await snapshots(c,d)
  assert.equal(sc.relayNode,'relay-backup')
+ assert.equal(version(),allocationFence,'initial room allocations must not write global authority fence')
+ console.log('PASS: concurrent initial allocations coordinate capacity per relay without global commit advancement')
  assert.notEqual(sa.localIP.split('.').slice(0,3).join('.'),sc.localIP.split('.').slice(0,3).join('.'))
  assert(Number(sa.localIP.split('.')[1])>=128&&Number(sa.localIP.split('.')[1])<=191)
  let denied=false
@@ -156,6 +167,26 @@ try{
  await auth(B,l1,secret,h2.instance,403)
  await auth(B,l1,secret2,h1.instance,403)
  await auth(B,{...l1,flow:'0'.repeat(64)},secret,h1.instance,403)
+ if(leaseRenewTest){
+  const renewalFence=version(),deadline=Date.now()+40000
+  let current=sa
+  while(current.revision===sa.revision&&Date.now()<deadline){
+   await Promise.all([heartbeat(A,h1,secret),heartbeat(B,h2,secret2)])
+   const [next]=await Promise.all([snapshots(a,b),snapshots(c,d)])
+   current=next[0]
+   assert.equal(current.localIP,sa.localIP)
+   if(current.revision===sa.revision)await sleep(1700)
+  }
+  assert(current.revision>sa.revision,'real short lease must renew')
+  const [latest,peer,renewed]=await snapshots(a,b)
+  assert.equal(latest.localIP,sa.localIP)
+  assert.equal(peer.localIP,sb.localIP)
+  assert(renewed.expires>l1.expires)
+  await auth(B,l1,secret,h1.instance,403)
+  await auth(A,renewed,secret,h1.instance)
+  assert.equal(version(),renewalFence,'time-triggered lease renewal must not advance global commit fence')
+  console.log('PASS: real 30-second lease renewal advances revision and expiry, preserves IP, rejects old lease and does not advance global fence')
+ }else{
  const before=version()
  const rival=makeHB('relay-test')
  await heartbeat(B,rival,secret,403)
@@ -225,14 +256,32 @@ try{
  // Both members remain enrolled and in the same room. Only the relay
  // generation changed: the old lease must fail under the new instance.
  await auth(A,latest2,secret2,replacement.instance,403)
+ const renewalFence=version()
  const [newC,,newLease]=await snapshots(c,d)
  assert.equal(newC.localIP,latestC.localIP)
  assert(newC.revision>latestC.revision)
  await auth(B,newLease,secret2,replacement.instance)
  await auth(A,newLease,secret2,h2.instance,403)
+ assert.equal(version(),renewalFence,'generation renewal must not write global authority fence')
+ console.log('PASS: generation-triggered lease renewal preserves subnet and does not advance global commit fence')
  await api(B,'/rooms/'+rooms[1].id+'/leave',u(c,{method:'POST',status:204}))
  await auth(B,newLease,secret2,replacement.instance,403)
  console.log('PASS: cross-instance logout, drain, instance takeover and departed-room revocation')
+ // The remaining member leaves the manual room. Verify the worker's
+ // periodic cleanup uses the real allocation/quarantine transaction.
+ const allocation=JSON.parse(execFileSync('docker',['exec',container,'mongosh','--quiet','--norc','battle_ex_isolated_test','--eval',
+  'const x=db.network_allocations.findOne({_id:'+JSON.stringify(newC.networkId)+'});print(JSON.stringify(x?{data:{subnet:Number(x.data.subnet)}}:null))'],{encoding:'utf8',timeout:10000}).trim())
+ assert(allocation)
+ const slot=String(allocation.data.subnet)
+ await api(B,'/rooms/'+rooms[1].id+'/leave',u(d,{method:'POST',status:204}))
+ const closedAt=Math.floor(Date.now()/1000),closedFence=version()
+ await until(()=>{
+  const expression='const a=db.network_allocations.findOne({_id:'+JSON.stringify(newC.networkId)+'});const r=db.network_revisions.findOne({_id:'+JSON.stringify(newC.networkId)+'});const q=db.network_quarantine.findOne({_id:'+JSON.stringify(slot)+'});print(String(!a&&!r&&q&&Number(q.data)>='+String(closedAt+830)+'))'
+  return execFileSync('docker',['exec',container,'mongosh','--quiet','--norc','battle_ex_isolated_test','--eval',expression],{encoding:'utf8',timeout:10000}).trim()==='true'
+ },'closed-room subnet quarantine',20000)
+ assert.equal(version(),closedFence,'scoped reclamation must not advance global fence')
+ console.log('PASS: scoped room reclamation preserves full subnet quarantine and removes allocation/revision without global write')
+
  await Promise.all([stop(A.p),stop(B.p)])
  A=await start()
  const persisted=await api(A,'/network/relays/relay-test/history',u(a))
@@ -240,5 +289,6 @@ try{
  const statuses=await api(A,'/network/relays',u(a))
  assert(statuses.some(n=>n.id==='relay-test'))
  console.log('PASS: isolated telemetry survives restart; no retained full-state history required')
- console.log('SCOPED RELAY ACCEPTANCE PASS')
+ }
+ console.log(leaseRenewTest?'SCOPED LEASE RENEWAL ACCEPTANCE PASS':'SCOPED RELAY ACCEPTANCE PASS')
 }finally{for(const s of sockets)s.close();await Promise.all([...processes].map(p=>stop(p)));rmSync(tmp,{recursive:true,force:true})}
