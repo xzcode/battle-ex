@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -134,6 +135,34 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var latest roomnet.Status
+	var transitions []string
+	var previousTransition string
+	started := time.Now()
+	// Never log the raw Status.Error, which can include a temporary
+	// authority URL. Retain bounded, redacted state transitions so an
+	// authorization expiry can be distinguished from a transport drop.
+	classify := func(err string) string {
+		switch {
+		case err == "":
+			return "none"
+		case strings.Contains(err, "room authorization expired"):
+			return "authorization-expired"
+		case strings.Contains(err, "network authorization revoked"):
+			return "authorization-revoked"
+		case strings.Contains(err, "invalid signed room snapshot"):
+			return "invalid-snapshot"
+		case strings.Contains(err, "network API HTTP "):
+			return "authority-http-error"
+		case strings.Contains(err, "timeout") || strings.Contains(err, "deadline exceeded"):
+			return "timeout"
+		case strings.Contains(err, "transport refresh failed"):
+			return "path-refresh-failed"
+		case strings.Contains(err, "network engine stopped") || strings.Contains(err, "wireguard device stopped"):
+			return "engine-stopped"
+		default:
+			return "other"
+		}
+	}
 	go func() {
 		reader := bufio.NewScanner(conn)
 		reader.Buffer(make([]byte, 8192), 1024*1024)
@@ -142,6 +171,18 @@ func TestWindowsDualNativePeer(t *testing.T) {
 			if json.Unmarshal(reader.Bytes(), &s) == nil {
 				mu.Lock()
 				latest = s
+				mode := "-"
+				if len(s.Peers) == 1 {
+					mode = s.Peers[0].Mode
+				}
+				key := fmt.Sprintf("state=%s peerMode=%s peers=%d revision=%d reason=%s", s.State, mode, len(s.Peers), s.Revision, classify(s.Error))
+				if key != previousTransition {
+					previousTransition = key
+					transitions = append(transitions, fmt.Sprintf("+%.1fs %s", time.Since(started).Seconds(), key))
+					if len(transitions) > 32 {
+						transitions = transitions[len(transitions)-32:]
+					}
+				}
 				mu.Unlock()
 			}
 		}
@@ -156,6 +197,10 @@ func TestWindowsDualNativePeer(t *testing.T) {
 			return
 		}
 		current := status()
+		mu.Lock()
+		history := append([]string(nil), transitions...)
+		mu.Unlock()
+		t.Logf("bounded network transition history: %s", strings.Join(history, "; "))
 		t.Logf("network failure: state=%s revision=%d game=%s discovery=%q peers=%d pathUpdates=%d tcp=%v udp=%v",
 			current.State, current.Revision, current.GameID, current.DiscoveryProfile, len(current.Peers), current.PathUpdates, tcpError, udpError)
 		for _, p := range current.Peers {
@@ -605,6 +650,9 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		evidence["hldsServer"] = role == "a"
 		evidence["hldsListener"] = hldsResult.Listener
 		evidence["hldsLocalUDP"] = hldsResult.LocalUDP
+		evidence["hldsPortEcho"] = hldsResult.PortEcho
+		evidence["hldsLoopbackA2S"] = hldsResult.LoopbackA2S
+		evidence["hldsPostMap"] = hldsResult.PostMap
 		evidence["hldsPlayerList"] = hldsResult.Queries > 0
 		evidence["hldsClientGameplay"] = false
 	}

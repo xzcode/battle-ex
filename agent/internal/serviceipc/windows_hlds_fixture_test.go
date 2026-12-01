@@ -34,7 +34,7 @@ func startHLDSConsole(root, localIP, name string) (*hldsProcess, error) {
 	args := []string{exe, "-console", "-condebug", "-game", "cstrike",
 		"-ip", localIP, "-port", "27015", "-nomaster",
 		"+ip", localIP, "+port", "27015", "+sv_lan", "1",
-		"+maxplayers", "4", "+hostname", name, "+map", "de_dust2"}
+		"+maxplayers", "4", "+hostname", name, "+map", "de_dust2", "+exec", "bex-ci-postmap.cfg"}
 	for i, arg := range args {
 		args[i] = syscall.EscapeArg(arg)
 	}
@@ -168,6 +168,150 @@ func hldsConsoleTail(t *testing.T, root, name, nonce string) {
 	}
 }
 
+// Execute a harmless native console command after the map command. The
+// unique marker must appear as actual engine output, not a copied config.
+// This is diagnostic: never replace the remote A2S acceptance with it.
+func hldsPostMapObserved(root, marker string) bool {
+	for _, rel := range []string{"qconsole.log", "cstrike/qconsole.log", "valve/qconsole.log"} {
+		f, err := os.Open(filepath.Join(root, rel))
+		if err != nil {
+			continue
+		}
+		st, err := f.Stat()
+		if err != nil {
+			f.Close()
+			continue
+		}
+		size := min(st.Size(), int64(64*1024))
+		data := make([]byte, size)
+		n, _ := f.ReadAt(data, st.Size()-size)
+		f.Close()
+		for _, line := range strings.Split(string(data[:n]), "\n") {
+			if strings.TrimSpace(line) == marker {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func writeHLDSConfig(root, name, marker string) error {
+	config := strings.Join([]string{
+		"hostname " + name, "sv_lan 1", "sv_password " + string([]byte{34, 34}), "rcon_password " + string([]byte{34, 34}),
+		"mp_timelimit 0", "mp_winlimit 0", "mp_maxrounds 0", "log on",
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(root, "cstrike", "server.cfg"), []byte(config), 0600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(root, "cstrike", "bex-ci-postmap.cfg"), []byte("echo "+marker+"\nstatus\n"), 0600)
+}
+
+// Run the same stock engine against loopback, then stop it before
+// binding the signed room IP. Loopback may be treated specially by
+// GoldSrc, so failure here is diagnostic, never a remote acceptance.
+func hldsLoopbackBaseline(t *testing.T, root, nonce string) bool {
+	t.Helper()
+	name := "BEX-loopback-" + nonce[:12]
+	marker := "BEX-HLDS-LOOPBACK-" + nonce
+	if err := writeHLDSConfig(root, name, marker); err != nil {
+		t.Fatal(err)
+	}
+	proc, err := startHLDSConsole(root, "127.0.0.1", name)
+	if err != nil {
+		t.Logf("OPEN: independent loopback HLDS launch: %v", err)
+		return false
+	}
+	defer func() {
+		if err := proc.close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	state := "missing"
+	var last error
+	for deadline := time.Now().Add(18 * time.Second); time.Now().Before(deadline); {
+		if err := proc.alive(); err != nil {
+			last = err
+			break
+		}
+		state, last = hldsEndpoint(proc.pid, "127.0.0.1")
+		if last == nil && state == "wrong-binding" {
+			t.Fatal("loopback HLDS attempted to bind outside the loopback address")
+		}
+		if last == nil && state == "exact" {
+			if _, _, last = hldsQuery("127.0.0.1", "127.0.0.1", name, 27015); last == nil {
+				t.Log("PASS: independent loopback official HLDS A2S baseline")
+				return true
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Logf("OPEN: independent loopback HLDS A2S baseline: listener=%s postMap=%t last=%v", state, hldsPostMapObserved(root, marker), last)
+	hldsConsoleTail(t, root, name, nonce)
+	return false
+}
+
+// The exact game-port comparison uses a temporary authenticated fixture
+// UDP receiver, never a substitute for GoldSrc. It is closed before
+// HLDS starts; the other runner must echo three distinct payloads.
+func hldsRemotePortBaseline(t *testing.T, role, localIP, remoteIP, nonce string, barrier func(string)) {
+	t.Helper()
+	prefix := "bex-hlds-port:" + nonce + ":"
+	if role == "a" {
+		listener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(localIP), Port: 27015})
+		if err != nil {
+			t.Fatal("bind exact game-port baseline", err)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			buf := make([]byte, 128)
+			for {
+				n, from, err := listener.ReadFromUDP(buf)
+				if err != nil {
+					return
+				}
+				if from.IP.Equal(net.ParseIP(remoteIP)) && n == len(prefix)+1 && strings.HasPrefix(string(buf[:n]), prefix) && buf[n-1] >= '1' && buf[n-1] <= '3' {
+					_, _ = listener.WriteToUDP(buf[:n], from)
+				}
+			}
+		}()
+		defer func() { listener.Close(); <-done }()
+		barrier("hlds-port-ready")
+		barrier("hlds-port-echo")
+		t.Log("PASS: host completed exact game-port UDP baseline; listener released before HLDS launch")
+	} else if role == "b" {
+		barrier("hlds-port-ready")
+		conn, err := net.DialUDP("udp4", &net.UDPAddr{IP: net.ParseIP(localIP)}, &net.UDPAddr{IP: net.ParseIP(remoteIP), Port: 27015})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		for i := 1; i <= 3; i++ {
+			marker := fmt.Sprintf("%s%d", prefix, i)
+			ok := false
+			buf := make([]byte, 128)
+			for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline); {
+				_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+				if _, err = conn.Write([]byte(marker)); err != nil {
+					continue
+				}
+				n, err := conn.Read(buf)
+				if err == nil && string(buf[:n]) == marker {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				t.Fatalf("exact remote UDP 27015 baseline failed round %d", i)
+			}
+		}
+		t.Log("PASS: three distinct remote UDP round trips on exact HLDS game port")
+		barrier("hlds-port-echo")
+	} else {
+		t.Fatal("invalid HLDS baseline role")
+	}
+}
+
 // Run only the legitimate anonymous HLDS server. The other Windows
 // peer is a query-protocol test client, not a licensed CS 1.6 player.
 func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier func(string)) hldsFixtureResult {
@@ -204,15 +348,16 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 		localUDP := hldsSelfUDP(localIP, 27015, []byte("bex-hlds-self:"+nonce)) == nil
 		result.LocalUDP = &localUDP
 		t.Logf("HLDS diagnostic: same-address UDP echo on game port before engine startup=%t", localUDP)
-		// Replace only the disposable install's stock server config so
-		// map startup cannot overwrite the fixture identity or LAN mode.
-		config := strings.Join([]string{
-			"hostname " + name, "sv_lan 1", `sv_password ""`, `rcon_password ""`,
-			"mp_timelimit 0", "mp_winlimit 0", "mp_maxrounds 0", "log on",
-		}, "\n") + "\n"
-		if err := os.WriteFile(filepath.Join(root, "cstrike", "server.cfg"), []byte(config), 0600); err != nil {
+		// First exercise the exact remote game port with no engine.
+		hldsRemotePortBaseline(t, role, localIP, remoteIP, nonce, barrier)
+		result.PortEcho = true
+		baseline := hldsLoopbackBaseline(t, root, nonce)
+		result.LoopbackA2S = &baseline
+		marker := "BEX-HLDS-OVERLAY-" + nonce
+		if err := writeHLDSConfig(root, name, marker); err != nil {
 			t.Fatal(err)
 		}
+
 		var err error
 		process, err = startHLDSConsole(root, localIP, name)
 		if err != nil {
@@ -250,7 +395,22 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 		}
 		result.Listener = true
 		t.Log("PASS: official HLDS process owns exact signed overlay UDP listener")
-	} else if role != "b" {
+		for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline); {
+			if err := process.alive(); err != nil {
+				t.Fatal(err)
+			}
+			if hldsPostMapObserved(root, marker) {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		postMap := hldsPostMapObserved(root, marker)
+		result.PostMap = &postMap
+		t.Logf("HLDS overlay post-map console marker observed=%t", postMap)
+	} else if role == "b" {
+		hldsRemotePortBaseline(t, role, localIP, remoteIP, nonce, barrier)
+		result.PortEcho = true
+	} else {
 		t.Fatal("invalid HLDS fixture role")
 	}
 	// A self-query is not a prerequisite for a remote query. The
@@ -291,7 +451,7 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 				time.Sleep(500 * time.Millisecond)
 			}
 			if !success {
-				t.Fatalf("remote official HLDS A2S_INFO/A2S_PLAYER round %d failed: %v", i, err)
+				t.Fatalf("remote official HLDS A2S_INFO/A2S_PLAYER round %d failed after verified same-port UDP baseline: %v", i, err)
 			}
 			result.Queries++
 			timings = append(timings, float64(elapsed.Microseconds())/1000)
@@ -331,6 +491,7 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 	}
 	evidence := map[string]any{"game": "Counter-Strike 1.6", "role": role, "queryCount": result.Queries,
 		"serverStarted": role == "a", "listenerVerified": result.Listener, "localUDP": result.LocalUDP,
+		"remotePortEcho": result.PortEcho, "loopbackA2S": result.LoopbackA2S, "postMapConsole": result.PostMap,
 		"playerListVerified": result.Queries > 0, "clientGameplay": false,
 		"queryMilliseconds": timings, "transport": "forced-wss"}
 	if result.Queries > 0 {

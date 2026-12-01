@@ -197,11 +197,12 @@ class HLDSGateTests(unittest.TestCase):
     def setUp(self):
         self.host = {"hldsMap": "", "hldsFolder": "", "hldsQueries": 0,
                      "hldsProtocol": 0, "hldsServer": True, "hldsListener": True,
-                     "hldsLocalUDP": True, "hldsPlayerList": False,
+                     "hldsLocalUDP": True, "hldsPortEcho": True, "hldsLoopbackA2S": False,
+                     "hldsPostMap": False, "hldsPlayerList": False,
                      "hldsClientGameplay": False, "discoveryReceived": False}
         self.remote = dict(self.host, hldsMap="de_dust2", hldsFolder="cstrike",
                            hldsQueries=3, hldsProtocol=48, hldsServer=False,
-                           hldsListener=False, hldsLocalUDP=None, hldsPlayerList=True)
+                           hldsListener=False, hldsLocalUDP=None, hldsLoopbackA2S=None, hldsPostMap=None, hldsPlayerList=True)
 
     def test_separate_host_local_and_remote_gates(self):
         self.assertTrue(coordinator.valid_hlds_report("a", self.host))
@@ -221,13 +222,13 @@ class HLDSGateTests(unittest.TestCase):
                                ("hldsQueries",2), ("hldsProtocol",True),
                                ("hldsPlayerList",False), ("hldsClientGameplay",True),
                                ("hldsServer",True), ("hldsListener",True),
-                               ("hldsLocalUDP",True), ("discoveryReceived",True)):
+                               ("hldsLocalUDP",True), ("hldsPortEcho",False), ("hldsPostMap",True), ("discoveryReceived",True)):
             report=dict(self.remote,**{field:invalid})
             self.assertFalse(coordinator.valid_hlds_report("b",report))
             self.assertFalse(coordinator.hlds_acceptance({"a":self.host,"b":report})["hldsRemoteVerified"])
         self.assertFalse(coordinator.valid_hlds_report("a",dict(self.host,hldsPlayerList=True)))
         self.assertFalse(coordinator.valid_hlds_report("a",dict(self.host,hldsListener=False)))
-        self.assertEqual(coordinator.HLDS_PHASES, ("hlds-ready","hlds-query-1","hlds-query-2","hlds-query-3","hlds-local-diagnostic"))
+        self.assertEqual(coordinator.HLDS_PHASES, ("hlds-port-ready","hlds-port-echo","hlds-ready","hlds-query-1","hlds-query-2","hlds-query-3","hlds-local-diagnostic"))
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ GAME_MODE = MODE in ("game", "game-ice")
 ICE_MODE = MODE in ("ice", "game-ice")
 HLDS_MODE = MODE == "hlds"
 HLDS_ROUNDS = 3
-HLDS_PHASES = ("hlds-ready",) + tuple(f"hlds-query-{i}" for i in range(1, HLDS_ROUNDS + 1)) + ("hlds-local-diagnostic",)
+HLDS_PHASES = ("hlds-port-ready", "hlds-port-echo", "hlds-ready") + tuple(f"hlds-query-{i}" for i in range(1, HLDS_ROUNDS + 1)) + ("hlds-local-diagnostic",)
 ICE_PHASES = ("ice-ready", "ice-proven", "relay-restored")
 GAME_START = ("game-ready", "game-joined", "game-message")
 SOAK_ROUNDS = 4
@@ -320,14 +320,15 @@ def valid_hlds_report(role, report):
             or not 0 <= count <= HLDS_ROUNDS
             or report.get("hldsServer") is not (role == "a")
             or report.get("hldsListener") is not (role == "a")
+            or report.get("hldsPortEcho") is not True
             or report.get("hldsPlayerList") is not (count > 0)
             or report.get("hldsClientGameplay") is not False
             or report.get("discoveryReceived") is not False):
         return False
     if role == "a":
-        if type(report.get("hldsLocalUDP")) is not bool:
+        if any(type(report.get(k)) is not bool for k in ("hldsLocalUDP","hldsLoopbackA2S","hldsPostMap")):
             return False
-    elif count != HLDS_ROUNDS or "hldsLocalUDP" not in report or report["hldsLocalUDP"] is not None:
+    elif count != HLDS_ROUNDS or any(k not in report or report[k] is not None for k in ("hldsLocalUDP","hldsLoopbackA2S","hldsPostMap")):
         return False
     if count == 0:
         return (protocol == 0 and report.get("hldsMap") == ""
@@ -340,6 +341,9 @@ def hlds_acceptance(reports):
     return {"hldsRemoteVerified": valid_hlds_report("a", host) and valid_hlds_report("b", remote),
             "hldsLocalVerified": valid_hlds_report("a", host) and host["hldsQueries"] == HLDS_ROUNDS,
             "hldsLocalUDP": host.get("hldsLocalUDP"),
+            "hldsPortEcho": host.get("hldsPortEcho") is True and remote.get("hldsPortEcho") is True,
+            "hldsLoopbackA2S": host.get("hldsLoopbackA2S"),
+            "hldsPostMap": host.get("hldsPostMap"),
             "hldsClientGameplay": False}
 
 class Control(http.server.BaseHTTPRequestHandler):
@@ -429,7 +433,8 @@ class Control(http.server.BaseHTTPRequestHandler):
                         if not valid_hlds_report(role, report):
                             return self.send_json(400, {})
                         extra += ("hldsMap", "hldsFolder", "hldsQueries", "hldsProtocol",
-                                  "hldsServer", "hldsListener", "hldsLocalUDP", "hldsPlayerList", "hldsClientGameplay")
+                                  "hldsServer", "hldsListener", "hldsLocalUDP", "hldsPortEcho",
+                                  "hldsLoopbackA2S", "hldsPostMap", "hldsPlayerList", "hldsClientGameplay")
                     results[role] = {k: report[k] for k in keys + ("discoveryReceived",) + extra}
                     return self.send_json(200, {"recorded": True})
             self.send_json(404, {})

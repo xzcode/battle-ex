@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import urllib.request
 import zipfile
@@ -86,8 +87,26 @@ def main():
             print(log.read_bytes()[-3000:].decode("utf-8", errors="replace"))
         raise RuntimeError(f"official app 90/cstrike installation incomplete; missing files: {missing}")
 
+    # Only use 32-bit runtime libraries supplied by the same official
+    # SteamCMD installation, and only if the dedicated server lacks them.
+    # Never overwrite a server DLL or fetch one from an unofficial site.
+    runtime = {}
+    for name in ("steamclient.dll", "tier0_s.dll", "vstdlib_s.dll"):
+        dest, source = install/name, steam/name
+        origin = "server-depot"
+        if not dest.exists() and source.is_file() and source.stat().st_size > 0:
+            shutil.copyfile(source, dest)
+            origin = "official-steamcmd"
+        runtime[name] = {"origin": origin, "sha256": digest(dest)} if dest.is_file() and dest.stat().st_size > 0 else {"origin": "missing"}
+        print(f"HLDS runtime {name}: {runtime[name]['origin']}", flush=True)
+    for name in ("swds.dll", "steam_api.dll"):
+        dest = install/name
+        runtime[name] = {"origin": "server-depot", "sha256": digest(dest)} if dest.is_file() and dest.stat().st_size > 0 else {"origin": "missing"}
+        print(f"HLDS runtime {name}: {runtime[name]['origin']}", flush=True)
+
     evidence = {"distribution": "Valve SteamCMD anonymous", "appId": 90, "mod": "cstrike",
-                "bootstrapSHA256": SHA256, "files": {path: digest(install/path) for path in REQUIRED}}
+                "bootstrapSHA256": SHA256, "files": {path: digest(install/path) for path in REQUIRED},
+                "runtime": runtime}
     for manifest in (install/"steamapps/appmanifest_90.acf", steam/"steamapps/appmanifest_90.acf"):
         if manifest.is_file():
             raw = manifest.read_text(errors="replace")

@@ -15,10 +15,13 @@ const hldsQueryRounds = 3
 // Keep the role-specific measurements separate. Zero local successes
 // must never be rewritten into remote success (or vice versa).
 type hldsFixtureResult struct {
-	Info     hldsInfo
-	Queries  int
-	Listener bool
-	LocalUDP *bool
+	Info        hldsInfo
+	Queries     int
+	Listener    bool
+	LocalUDP    *bool
+	PortEcho    bool
+	LoopbackA2S *bool
+	PostMap     *bool
 }
 
 // Before HLDS owns the game port, verify the Windows IP stack's

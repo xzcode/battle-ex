@@ -414,3 +414,46 @@ The revised self-UDP diagnostic, query parser/challenge and gate tests,
 11 Python coordinator tests, Go test/vet, and Windows x64 test
 cross-compile passed on the isolated Seoul development host. The
 third native CI run is needed to establish the remote HLDS result.
+
+## G4 third native attempt (2026-12-01)
+
+[Run 46591581839](https://github.com/xzcode/battle-ex/actions/runs/46591581839),
+commit bb871111e0b96c7a7913b21b85b7a45730b88d2f, again installed and
+launched stock HLDS. The host passed the exact same-address/UDP 27015
+self-echo before engine startup and verified the real game listener.
+Both signed peers passed the ordinary TCP/UDP baseline. The remote
+peer actually sent the modern A2S_INFO request and received zero
+datagrams, including no challenge response, before its bounded timeout.
+The host log showed protocol 48, build 10210, the overlay binding and
+the missing optional map load cfg, but did not prove map activation
+or completion of the game engine initialization. The HLDS remote
+query gate failed. The post-remote local diagnostic was not reached.
+
+The fourth candidate keeps the genuine remote three-query gate and
+adds a controlled comparison at precisely UDP 27015 between the two
+authorized hosts, before the game server starts. It closes the
+temporary UDP socket before starting the unmodified HLDS. An independent
+loopback-only startup of that same engine is attempted and stopped
+before overlay startup; its A2S result is diagnostic, not a substitute
+for the remote result (GoldSrc can treat loopback specially). The
+startup command buffer executes a unique post-map echo and status
+diagnostic; a bounded engine-log read records whether the marker
+actually appeared. Only the actual remote A2S responses count as
+server query acceptance. The installer records presence and hashes
+of official runtime libraries and copies only a missing Steam runtime
+DLL from the same verified official SteamCMD installation, never
+overwriting the downloaded engine or game DLL. The runtime dependency
+hypothesis is unproven. No third-party server replacement, legacy
+query weakening, public listener, or licensed client bypass.
+
+The same run's forced-relay, ICE and ordinary Teeworlds modes passed
+nine jobs. The game-ICE mode passed the live direct/relay transitions
+but lost authenticated running state during the fallback soak, and the
+host later could not find the player. It did not pass the 120-second
+gate this time. The earlier successful run 46562829604 remains valid,
+but repeatability is unresolved. The test now retains a bounded
+redacted history of SCM state/peer-mode/revision and categorized
+errors, so future failures distinguish authorization expiration from
+engine or HTTP failures. No signed snapshot expiration, verification,
+or fail-closed behavior was relaxed. Local tests and native Windows
+cross-compilation do not establish the new CI outcomes.
