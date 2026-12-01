@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/windows-ra1-test.yml'
       - 'scripts/install-ci-ra1.py'
+      - 'scripts/test-install-ci-ra1-unit.py'
       - 'scripts/test-dual-coordinator.py'
       - 'scripts/test-dual-coordinator-unit.py'
       - 'scripts/test-windows-dual-peer.py'
@@ -163,6 +164,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Check pinned RA1 download retry and integrity guards
+        id: ra1downloadtest
+        run: python scripts/test-install-ci-ra1-unit.py
       - name: Obtain reviewed Red Alert 1 freeware distribution
         id: ra1install
         run: python scripts/install-ci-ra1.py
@@ -188,13 +192,13 @@ jobs:
           go test -v -count=1 -timeout=100s -run '^TestRA1(WFPABI|NativeWFPPreflight)$' ./internal/serviceipc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Mark unavailable RA1 setup
-        if: failure() && (steps.ra1install.outcome == 'failure' || steps.ra1build.outcome == 'failure' || steps.ra1wfp.outcome == 'failure')
+        if: failure() && (steps.ra1downloadtest.outcome == 'failure' || steps.ra1install.outcome == 'failure' || steps.ra1build.outcome == 'failure' || steps.ra1wfp.outcome == 'failure')
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts/dual-peer-$env:BATTLE_DUAL_ROLE | Out-Null
           "RA1 game or native preflight preparation failed; no match ran." | Set-Content artifacts/dual-peer-$env:BATTLE_DUAL_ROLE/setup-unavailable.txt
       - uses: actions/upload-artifact@v4
-        if: failure() && (steps.ra1install.outcome == 'failure' || steps.ra1build.outcome == 'failure' || steps.ra1wfp.outcome == 'failure')
+        if: failure() && (steps.ra1downloadtest.outcome == 'failure' || steps.ra1install.outcome == 'failure' || steps.ra1build.outcome == 'failure' || steps.ra1wfp.outcome == 'failure')
         with:
           name: dual-peer-unavailable-ra1-${{ matrix.peer }}-${{ github.run_attempt }}
           path: artifacts/dual-peer-${{ matrix.peer }}/setup-unavailable.txt

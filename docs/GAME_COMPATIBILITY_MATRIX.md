@@ -769,3 +769,41 @@ https://learn.microsoft.com/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_filter
 https://learn.microsoft.com/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_session0
 https://learn.microsoft.com/windows/win32/api/fwpmu/nf-fwpmu-fwpmengineopen0
 https://learn.microsoft.com/windows/win32/api/fwpmu/nf-fwpmu-fwpmfiltergetbykey0
+
+## G6A fifth native attempt and downloader resilience follow-up
+
+[Run 46686127528](https://github.com/xzcode/battle-ex/actions/runs/46686127528)
+on commit 81439f7283c1988836089dba3f1ba4e3d62e0883: both Windows
+runners independently passed the native x64 WFP ABI check and four
+real create/readback/close cycles. All eight cycles confirmed that
+closing the dynamic WFP session removed its filters. The previous
+third-party library runtime crash did not recur. Both extracted game
+packages passed integrity verification and the final cleanup steps.
+The first attempt was blocked before match execution by three
+temporary HTTPS tunnel startup failures. The second attempt's
+runner A could not fetch the pinned innoextract GitHub release asset:
+the redirected download returned HTTP 618 (jwt:expired). Runner B
+passed native preflight again. The coordinator correctly stopped
+on unavailable peer setup. No RA1 game process was launched.
+
+The separate [full native regression run 46686127213](https://github.com/xzcode/battle-ex/actions/runs/46686127213)
+completed all 15 jobs successfully (relay, ICE, Teeworlds,
+Teeworlds live-path transition and official HLDS). This does not
+establish a Red Alert 1 match result.
+
+The follow-up changes only the RA1 installer and its dedicated CI
+workflow. Downloads have at most four attempts with bounded
+backoff. GitHub release downloads restart at the pinned public
+release URL with a fresh cache-busting query, rather than retrying
+an expired signed redirect. No-cache headers request a fresh
+response. Non-transient errors fail immediately. Every download
+still has the original size and SHA-256 limits; wrong or oversized
+bytes are rejected immediately without retry or writing a file.
+The downloader does not log temporary signed URLs. Five offline
+unit tests cover expiry recovery, retry limits, integrity failures,
+nonretryable errors and unchanged CnCNet origin. The revised
+downloader also successfully fetched and verified the actual
+pinned innoextract archive on the isolated development server;
+the temporary archive was removed. All 13 coordinator tests passed.
+Native WFP preflight acceptance is now verified. A dual-engine
+RA1 match remains OPEN pending a successful fixture run.

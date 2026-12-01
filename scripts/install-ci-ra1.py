@@ -3,11 +3,16 @@
 No installer or CnCNet online client is executed. No game files become artifacts.
 """
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -27,12 +32,54 @@ FILES = {
 }
 
 def download(spec, path):
+    """Obtain a fresh, bounded response from the pinned public origin.
+
+    GitHub release assets redirect to short-lived signed URLs. A cached
+    redirect can return HTTP 618 (jwt:expired). Restart at the release
+    URL, not the expired redirect, with a unique cache-busting query.
+    Never accept new bytes on the basis of a retry or print signed URLs.
+    """
     url, expected, limit = spec
-    with urllib.request.urlopen(url, timeout=45) as res:
-        data = res.read(limit + 1)
-    if len(data) > limit or hashlib.sha256(data).hexdigest() != expected:
-        raise RuntimeError("reviewed RA1 distribution/extractor digest mismatch")
-    path.write_bytes(data)
+    origin = urllib.parse.urlsplit(url)
+    github_release = (origin.scheme == "https" and origin.netloc == "github.com"
+                      and "/releases/download/" in origin.path)
+    for attempt in range(1, 5):
+        request_url = url
+        if github_release:
+            query = urllib.parse.parse_qsl(origin.query, keep_blank_values=True)
+            query.append(("ci_download", secrets.token_hex(8)))
+            request_url = urllib.parse.urlunsplit(origin._replace(query=urllib.parse.urlencode(query)))
+        request = urllib.request.Request(request_url, headers={
+            "Cache-Control": "no-cache, no-store, max-age=0",
+            "Pragma": "no-cache",
+            "User-Agent": "Battle-EX-disposable-CI",
+        })
+        try:
+            with urllib.request.urlopen(request, timeout=45) as response:
+                data = response.read(limit + 1)
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            exc.close()
+            retryable = code in (408, 425, 429, 618) or 500 <= code <= 599
+            # A release-host 401/403 can also be an expired signed redirect.
+            if github_release and code in (401, 403):
+                retryable = True
+            reason = f"HTTP {code}"
+            if not retryable:
+                raise RuntimeError(f"RA1 download rejected ({reason})") from None
+        except (OSError, http.client.HTTPException) as exc:
+            reason = type(exc).__name__
+        else:
+            if len(data) > limit or hashlib.sha256(data).hexdigest() != expected:
+                # A changed or oversized package is an integrity failure,
+                # not a transient transport failure. Never retry/accept it.
+                raise RuntimeError("reviewed RA1 distribution/extractor digest mismatch")
+            path.write_bytes(data)
+            return
+        if attempt == 4:
+            raise RuntimeError(f"RA1 download unavailable after four attempts ({reason})") from None
+        print(f"RA1 download retry {attempt}/3: {reason}", flush=True)
+        time.sleep(2 ** (attempt - 1))
 
 def verify_game_components(game):
     """Verify every reviewed file from the pinned distribution.
