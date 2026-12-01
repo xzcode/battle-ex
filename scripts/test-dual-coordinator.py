@@ -26,9 +26,12 @@ OUT.mkdir(parents=True, exist_ok=True)
 ROLES = ("a", "b")
 REPO = "xzcode/battle-ex"
 MODE = os.environ.get("BATTLE_DUAL_MODE", "relay")
-assert MODE in ("relay", "ice", "game", "game-ice")
+assert MODE in ("relay", "ice", "game", "game-ice", "hlds")
 GAME_MODE = MODE in ("game", "game-ice")
 ICE_MODE = MODE in ("ice", "game-ice")
+HLDS_MODE = MODE == "hlds"
+HLDS_ROUNDS = 3
+HLDS_PHASES = ("hlds-ready",) + tuple(f"hlds-query-{i}" for i in range(1, HLDS_ROUNDS + 1))
 ICE_PHASES = ("ice-ready", "ice-proven", "relay-restored")
 GAME_START = ("game-ready", "game-joined", "game-message")
 SOAK_ROUNDS = 4
@@ -39,7 +42,7 @@ GAME_ICE_PHASES = GAME_START + ("ice-ready", "game-direct-ready", "game-direct-m
     "relay-restored", "game-fallback-ready", "game-fallback") + SOAK_PHASES + ("game-synced",)
 PHASES = ("ready", "traffic") + (
     GAME_ICE_PHASES if MODE == "game-ice" else ICE_PHASES if MODE == "ice"
-    else GAME_PHASES if MODE == "game" else ()) + ("discovery", "left")
+    else GAME_PHASES if MODE == "game" else HLDS_PHASES if HLDS_MODE else ()) + ("discovery", "left")
 GAME_COMMIT = "5d682733e482950f686663c129adc4b751c8d790"
 assert os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Linux"
 assert os.environ.get("GITHUB_REPOSITORY") == REPO and os.environ.get("GITHUB_REF") == "refs/heads/master"
@@ -194,7 +197,17 @@ def peer_public_keys(d):
                 "-n",f"dual-peer-key-{MODE}-{role}-{attempt}","-D",str(target)],
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
             return r.returncode == 0 and (target/"public.pem").is_file() and (target/"peer.json").is_file()
-        wait_for("public key from runner "+role,900 if GAME_MODE else 420,download)
+        def download_or_failed():
+            if HLDS_MODE and role == "a":
+                marker = target / "unavailable"
+                marker.mkdir(exist_ok=True)
+                failed = subprocess.run(["gh","run","download",run_id,"-R",REPO,
+                    "-n",f"dual-peer-unavailable-hlds-a-{attempt}","-D",str(marker)],
+                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
+                if failed.returncode == 0 and (marker/"setup-unavailable.txt").is_file():
+                    raise RuntimeError("official HLDS host installation failed")
+            return download()
+        wait_for("public key from runner "+role,1080 if HLDS_MODE else 900 if GAME_MODE else 420,download_or_failed)
         meta = json.loads((target/"peer.json").read_text())
         if (meta["run"],meta["attempt"],meta["sha"],meta["mode"],meta["role"]) != (run_id,attempt,sha,MODE,role):
             raise ValueError("wrong peer artifact identity")
@@ -298,6 +311,17 @@ class GameSoakGate:
     def seconds(self):
         return sum(self.intervals)
 
+def valid_hlds_report(role, report):
+    return (role in ROLES
+            and report.get("hldsMap") == "de_dust2"
+            and report.get("hldsFolder") == "cstrike"
+            and type(report.get("hldsQueries")) is int and report["hldsQueries"] == HLDS_ROUNDS
+            and type(report.get("hldsProtocol")) is int and 1 <= report["hldsProtocol"] <= 255
+            and type(report.get("hldsServer")) is bool and report["hldsServer"] == (role == "a")
+            and report.get("hldsPlayerList") is True
+            and report.get("hldsClientGameplay") is False
+            and report.get("discoveryReceived") is False)
+
 class Control(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # Never log bearer tokens, bodies or signed URLs.
@@ -381,6 +405,11 @@ class Control(http.server.BaseHTTPRequestHandler):
                             or not game_soak.verified() or not ice_gate.verified()):
                             return self.send_json(400, {})
                         extra += ("gameContinuous", "gameMessages")
+                    if HLDS_MODE:
+                        if not valid_hlds_report(role, report):
+                            return self.send_json(400, {})
+                        extra += ("hldsMap", "hldsFolder", "hldsQueries", "hldsProtocol",
+                                  "hldsServer", "hldsPlayerList", "hldsClientGameplay")
                     results[role] = {k: report[k] for k in keys + ("discoveryReceived",) + extra}
                     return self.send_json(200, {"recorded": True})
             self.send_json(404, {})
@@ -445,7 +474,7 @@ def main():
                 context=tls,want=201)
         a,b = (accounts[role]["token"] for role in ROLES)
         room = http_json(local_api,"/api/v1/rooms","POST",
-            {"name":"Dual Windows CI","gameId":"custom" if GAME_MODE else "warcraft3","capacity":2,"visibility":"PRIVATE"},
+            {"name":"Dual Windows CI","gameId":"cs16" if HLDS_MODE else "custom" if GAME_MODE else "warcraft3","capacity":2,"visibility":"PRIVATE"},
             a,tls,201)
         fixture_room = room["id"]
         invite = http_json(local_api,f"/api/v1/rooms/{fixture_room}/invitation",token=a,context=tls)
@@ -537,6 +566,8 @@ def main():
         print("PASS: two independent authenticated Windows jobs completed native TCP/UDP and cleanup",flush=True)
         if MODE == "game":
             print("PASS: pinned upstream Teeworlds native server/client joined and exchanged game messages through forced WSS relay",flush=True)
+        if HLDS_MODE:
+            print("PASS: official CS 1.6 HLDS local and remote A2S_INFO/A2S_PLAYER on authorized overlay; full game client NOT RUN",flush=True)
         if ICE_MODE:
             if not evidence["directVerified"] or not evidence["fallbackVerified"]:
                 raise RuntimeError("ICE direct gate not proven; inspect result.json (fallback evidence retained)")

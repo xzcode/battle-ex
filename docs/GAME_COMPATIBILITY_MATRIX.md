@@ -41,12 +41,16 @@ database, domain, GitHub PAT or repository secrets.
 | Actual two-Windows direct ICE/NAT | Passed: run 46382039700 |
 | Warcraft III LAN discover/join/gameplay | Open; exact lawful game binaries and interactive test |
 | Red Alert 2 LAN/IPX/edition compatibility | Open |
-| CS 1.6 dedicated server plus real Windows client | Open |
+| CS 1.6 dedicated server / A2S query | G4 official HLDS fixture implemented; native CI pending |
+| CS 1.6 licensed Windows client join/gameplay | Open; legitimate client entitlement required |
 | Open-source game's real LAN multiplayer | Passed: Teeworlds, run 46559200575 |
+| Live game direct-to-relay failover / short soak | Passed: Teeworlds, 122 seconds, run 46562829604 |
 | Commercial game result/anti-cheat certification | Open |
 
-No commercial game binaries are downloaded, copied or distributed by
-these tests. A successful network result is not a game compatibility
+No licensed commercial game clients are downloaded or distributed by
+these tests. G4 obtains only Valve's anonymously distributed official
+HLDS dedicated server on a disposable runner; game files are never
+published as CI artifacts or included in Battle EX distributions. A successful network result is not a game compatibility
 certificate. Quick Tunnel availability and latency are not production
 performance metrics. Preserve the previous single-VM standard-user
 pipe ACL acceptance; the dual-VM fixture uses the disposable runner's
@@ -285,3 +289,54 @@ a short two-minute stability gate, not hours-long production soak,
 zero-packet-loss certification, two interactive human players, or
 commercial game certification. G4-G6 require legitimate game
 installations and authorization; they are not replaced by Teeworlds.
+
+## G7 short live-game continuity acceptance (2026-12-01)
+
+[Run 46562829604](https://github.com/xzcode/battle-ex/actions/runs/46562829604),
+commit 1eaa852bc9b72f85619ce7cf576e5f42956874c1, passed all twelve jobs.
+Both native Teeworlds peers completed actual game traffic with WSS
+data relay stopped and ICE counters increasing, then restored WSS and
+stopped the independent ICE signaling process. The original game client
+remained in STATE_ONLINE and received seven distinct game messages;
+the host recorded exactly one player entry. Four fresh fallback
+messages spanned 122.0 coordinator-observed seconds. Both peers
+completed membership withdrawal and virtual address removal.
+Evidence: [host](https://github.com/xzcode/battle-ex/actions/runs/46562829604/job/142354358437),
+[client](https://github.com/xzcode/battle-ex/actions/runs/46562829604/job/142354358702),
+[coordinator](https://github.com/xzcode/battle-ex/actions/runs/46562829604/job/142354358856).
+This is the short stability gate, not a multi-hour soak or a claim
+of zero packet loss or universal NAT compatibility.
+
+## G4: official CS 1.6 HLDS server/query gate
+
+The hlds mode creates a separate private cs16 room with authenticated
+unicast peers, no game discovery profile and forced WSS. Host A obtains
+Valve's [official Windows SteamCMD bootstrap](https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip)
+using HTTPS and verifies the reviewed ZIP SHA-256. SteamCMD uses anonymous
+login, app 90 with cstrike configured, and validates the installation.
+Three bounded attempts accommodate incomplete app 90 downloads. CI checks
+hlds.exe, cstrike/dlls/mp.dll and the de_dust2 map, recording their hashes
+and the Steam app manifest build ID when present. It does not install
+app 10, use an account, patch the server, bypass ownership, or publish
+game binaries. The actual server content is fetched from Valve and may
+change upstream; its hash/build evidence records what was tested.
+See [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) and
+[server query protocol](https://developer.valvesoftware.com/wiki/Server_queries).
+
+The native Windows host launches the official dedicated server on the
+signed overlay IP, UDP 27015, sv_lan 1, no master server registration.
+Only the remote fixture peer is allowed in the scoped firewall rule;
+the test checks the actual process owns the exact overlay UDP listener.
+Both host-local and remote Windows overlay queries must receive three
+valid A2S_INFO and A2S_PLAYER responses, including challenge handling,
+run-specific server identity, cstrike directory, de_dust2, Windows
+dedicated server and an empty real player list. The host must remain
+alive until all query phases complete. Existing native TCP/UDP and
+membership cleanup gates are unchanged. Local loopback parser tests
+are not real HLDS execution. Native CI is required for the new gate.
+
+G4 is split explicitly: dedicated-server launch and remote query
+reachability are not a CS 1.6 gameplay/connection certificate.
+A legitimate full Windows client is still required for real join,
+movement, shooting, state synchronization and game continuity.
+No commercial game client license has been obtained by this fixture.

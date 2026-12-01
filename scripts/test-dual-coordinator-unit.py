@@ -193,5 +193,21 @@ class GameSoakGateTests(unittest.TestCase):
             "game-soak-1", "game-soak-2", "game-soak-3", "game-soak-4", "game-synced",
         ))
 
+class HLDSGateTests(unittest.TestCase):
+    def test_server_query_proof_does_not_certify_full_client(self):
+        host = {"hldsMap": "de_dust2", "hldsFolder": "cstrike",
+                "hldsQueries": 3, "hldsProtocol": 48, "hldsServer": True,
+                "hldsPlayerList": True, "hldsClientGameplay": False,
+                "discoveryReceived": False}
+        self.assertTrue(coordinator.valid_hlds_report("a", host))
+        self.assertTrue(coordinator.valid_hlds_report("b", dict(host, hldsServer=False)))
+        self.assertFalse(coordinator.valid_hlds_report("b", host))
+        for field, invalid in (("hldsMap", "dm1"), ("hldsFolder", "valve"),
+                               ("hldsQueries", 2), ("hldsProtocol", True),
+                               ("hldsPlayerList", False), ("hldsClientGameplay", True),
+                               ("discoveryReceived", True)):
+            self.assertFalse(coordinator.valid_hlds_report("a", dict(host, **{field: invalid})))
+        self.assertEqual(coordinator.HLDS_PHASES, ("hlds-ready", "hlds-query-1", "hlds-query-2", "hlds-query-3"))
+
 if __name__ == "__main__":
     unittest.main()

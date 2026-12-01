@@ -13,6 +13,9 @@ on:
       - 'agent/internal/serviceipc/game_evidence_test.go'
       - 'agent/internal/serviceipc/game_session_test.go'
       - 'scripts/build-ci-teeworlds.ps1'
+      - 'scripts/install-ci-hlds.py'
+      - 'agent/internal/serviceipc/hlds_query_test.go'
+      - 'agent/internal/serviceipc/windows_hlds_fixture_test.go'
       - 'agent/internal/roomnet/agent.go'
       - 'agent/go.mod'
       - 'agent/go.sum'
@@ -29,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [relay, ice, game, game-ice]
+        mode: [relay, ice, game, game-ice, hlds]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -148,7 +151,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [relay, ice, game, game-ice]
+        mode: [relay, ice, game, game-ice, hlds]
         peer: [a, b]
     runs-on: windows-2025
     timeout-minutes: 40
@@ -167,6 +170,23 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/build-ci-teeworlds.ps1
+      - name: Install Valve official CS 1.6 dedicated server (anonymous)
+        id: hlds
+        if: matrix.mode == 'hlds' && matrix.peer == 'a'
+        run: python scripts/install-ci-hlds.py
+      - name: Mark failed HLDS setup
+        if: failure() && steps.hlds.outcome == 'failure'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts/dual-peer-a | Out-Null
+          "Official HLDS installation failed; no server query test ran." | Set-Content artifacts/dual-peer-a/setup-unavailable.txt
+      - uses: actions/upload-artifact@v4
+        if: failure() && steps.hlds.outcome == 'failure'
+        with:
+          name: dual-peer-unavailable-hlds-a-${{ github.run_attempt }}
+          path: artifacts/dual-peer-a/setup-unavailable.txt
+          if-no-files-found: error
+          retention-days: 1
       - name: Generate ephemeral job key
         run: python scripts/test-windows-dual-peer.py key
       - uses: actions/upload-artifact@v4
@@ -193,7 +213,8 @@ jobs:
         run: |
           $dest = Join-Path $env:RUNNER_TEMP "battle-dual-endpoint"
           New-Item -Force -ItemType Directory $dest | Out-Null
-          $deadline = (Get-Date).AddMinutes(15)
+          $minutes = if ($env:BATTLE_DUAL_MODE -eq 'hlds') { 23 } else { 15 }
+          $deadline = (Get-Date).AddMinutes($minutes)
           do {
             gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -n "dual-endpoint-$env:BATTLE_DUAL_MODE-$env:GITHUB_RUN_ATTEMPT" -D $dest 2>$null
             if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $dest "endpoint.json"))) { exit 0 }
@@ -217,5 +238,7 @@ jobs:
           path: |
             artifacts/dual-peer-${{ matrix.peer }}/result.txt
             artifacts/dual-peer-${{ matrix.peer }}/game-evidence.json
+            artifacts/dual-peer-${{ matrix.peer }}/hlds-install.json
+            artifacts/dual-peer-${{ matrix.peer }}/hlds-query.json
           if-no-files-found: warn
           retention-days: 7

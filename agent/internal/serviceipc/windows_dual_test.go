@@ -38,10 +38,12 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		return s
 	}
 	mode := get("MODE")
-	if mode != "relay" && mode != "ice" && mode != "game" && mode != "game-ice" {
+	if mode != "relay" && mode != "ice" && mode != "game" && mode != "game-ice" && mode != "hlds" {
 		t.Fatal("invalid transport mode")
 	}
 	gameMode := mode == "game" || mode == "game-ice"
+	hldsMode := mode == "hlds"
+	unicastMode := gameMode || hldsMode
 	iceMode := mode == "ice" || mode == "game-ice"
 	origin, issuer, token := get("ORIGIN"), get("ISSUER"), get("TOKEN")
 	user, peer, room, role, nonce := get("USER"), get("PEER"), get("ROOM"), get("ROLE"), get("NONCE")
@@ -174,22 +176,27 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		t.Logf("fixture adapter and routes: %s", out)
 	}()
 	discoveryProfile := "warcraft3-directed-v1"
-	if gameMode {
+	expectedGame := "warcraft3"
+	if unicastMode {
 		discoveryProfile = ""
+		expectedGame = "custom"
+		if hldsMode {
+			expectedGame = "cs16"
+		}
 	}
 	waitFor(t, "native adapter with authorized remote Windows peer", 120*time.Second, func() bool {
 		s := status()
-		if s.State != "running" || s.RoomID != room || s.DiscoveryProfile != discoveryProfile || len(s.Peers) != 1 || s.Peers[0].UserID != peer || !adapterHasIP(s.IP) {
+		if s.State != "running" || s.RoomID != room || s.GameID != expectedGame || s.DiscoveryProfile != discoveryProfile || len(s.Peers) != 1 || s.Peers[0].UserID != peer || !adapterHasIP(s.IP) {
 			return false
 		}
 		localIP, remoteIP = s.IP, s.Peers[0].IP
 		return net.ParseIP(localIP).To4() != nil && net.ParseIP(remoteIP).To4() != nil && localIP != remoteIP
 	})
 	t.Log("PASS: real SCM pipe and Wintun overlay address")
-	if gameMode {
+	if unicastMode {
 		// Explicitly verify the candidate's connected room prefix and that
 		// no discovery codec has been activated for this custom room.
-		waitFor(t, "custom game connected room /24 without discovery", 20*time.Second, func() bool {
+		waitFor(t, "unicast game connected room /24 without discovery", 20*time.Second, func() bool {
 			iface, err := net.InterfaceByName("battle0")
 			if err != nil {
 				return false
@@ -207,7 +214,7 @@ func TestWindowsDualNativePeer(t *testing.T) {
 			}
 			return false
 		})
-		t.Log("PASS: custom room connected /24; discovery remains disabled")
+		t.Log("PASS: unicast room connected /24; discovery remains disabled")
 	}
 	broadcast := net.ParseIP(localIP).To4()
 	broadcast[3] = 255
@@ -215,7 +222,7 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	rules := []struct{ proto, port, local string }{
 		{"TCP", "39120", localIP}, {"UDP", "39121", localIP},
 	}
-	if !gameMode {
+	if !unicastMode {
 		rules = append(rules, struct{ proto, port, local string }{"UDP", "6112", broadcast.String()})
 	}
 	for i, spec := range rules {
@@ -267,7 +274,7 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	defer udp.Close()
 	t.Logf("PASS: Winsock bound TCP and UDP listeners to the authorized overlay IP (%s)", time.Since(bindStart).Round(time.Millisecond))
 	var discovery *net.UDPConn
-	if !gameMode {
+	if !unicastMode {
 		discovery, err = net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 6112})
 		if err != nil {
 			t.Fatal(err)
@@ -469,7 +476,10 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		t.Log("PASS: native TCP and UDP traffic via restored WSS after actual ICE signaling loss")
 	}
 
-	if gameMode {
+	var hldsResult hldsInfo
+	if hldsMode {
+		hldsResult = runHLDSFixture(t, role, localIP, remoteIP, nonce, func(phase string) { barrier(phase) })
+	} else if gameMode {
 		var pathChecks *gameTransportChecks
 		if mode == "game-ice" {
 			directPeer := func() (roomnet.PeerStatus, bool) {
@@ -586,6 +596,15 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		evidence["gameCommit"] = teeworldsCommit
 		evidence["gameJoined"] = true
 		evidence["gameSynced"] = true
+	}
+	if hldsMode {
+		evidence["hldsMap"] = hldsResult.Map
+		evidence["hldsFolder"] = hldsResult.Folder
+		evidence["hldsProtocol"] = hldsResult.Protocol
+		evidence["hldsQueries"] = hldsQueryRounds
+		evidence["hldsServer"] = role == "a"
+		evidence["hldsPlayerList"] = true
+		evidence["hldsClientGameplay"] = false
 	}
 	if mode == "game-ice" {
 		evidence["gameContinuous"] = true
