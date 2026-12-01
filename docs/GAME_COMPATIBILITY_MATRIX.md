@@ -684,3 +684,36 @@ requires the third native run.
 
 Local Go Test/Go Vet, address-boundary and filter-equivalence tests,
 13 coordinator tests, and Windows x64 test compilation passed.
+
+## G6A third native attempt
+
+[Run 46675716015](https://github.com/xzcode/battle-ex/actions/runs/46675716015),
+commit 944cb24c10efd4f35dfda6056f70f52c380ba5d5: both Windows peers
+passed the package/component hash checks, actual SCM/Wintun adapter,
+and five real TCP/UDP round trips through forced WSS. The two IPv4
+complement intervals were created and read back successfully on both
+machines. NetSecurity rejected the subsequent IPv6 interval with
+"An unspecified, multicast, broadcast, or loopback IPv6 address was
+specified" (HRESULT 0x80070057). Neither game executable launched.
+Both fixture cleanup steps completed. Native RA1 match remains OPEN.
+
+The fourth candidate retains the accepted IPv4 intervals and their
+effective ActiveStore readback. Instead of trying additional literal
+IPv6 ranges, it creates two deny-only Windows Filtering Platform ALE
+rules at AUTH_CONNECT_V6 and AUTH_RECV_ACCEPT_V6. Each matches only
+the exact reviewed game executable's application ID. No permit filter,
+system-wide block, firewall disabling, or global IPv6 configuration
+change is used. The WFP session is dynamic, with the fixture's own
+unique sublayer and filter IDs, and stays alive until the game process
+has stopped. On error/exit it is closed, with automatic removal on
+owning-process termination. This uses the BSD-3-Clause
+github.com/tailscale/wf library pinned at
+v0.0.0-20240214030419-6fbb0a674ee6, solely in Windows test code.
+See https://pkg.go.dev/github.com/tailscale/wf for the API and license.
+The production Windows agent dependency closure does not include wf.
+No production network dependency versions were changed. The WFP API
+acceptance is required before starting the actual game; native
+filter installation and game execution remain unverified until CI.
+Local Go test/vet, Windows x64 test compilation and Windows vet, and
+13 coordinator tests passed. All original game progress and cleanup
+gates remain unchanged.

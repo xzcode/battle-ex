@@ -55,11 +55,9 @@ func ra1SpawnConfig(role, localIP, remoteIP, nonce string, mapBytes []byte) (str
 		name, color, side, ra1Port, mapHash, gameID, seed, host, host, other, otherColor, otherSide, remote, ra1Port), nil
 }
 
-// Windows Firewall's address filter accepts IP ranges, not arbitrary
-// combinations of CIDR prefixes with the unspecified IPv6 ::/0.
-// Use a closed interval on either side of the signed IPv4 peer, and
-// a separate IPv6 interval. Unspecified addresses are not usable
-// remote endpoints. No other valid remote address is omitted.
+// The two IPv4 intervals were accepted and read back on both native
+// runners. Keep them unchanged. IPv6 is denied in the native WFP
+// address-family layers instead of an invalid NetSecurity range.
 func ra1OutsidePeer(peer string) ([]string, error) {
 	a, err := netip.ParseAddr(peer)
 	if err != nil || !a.Is4() || !a.IsPrivate() {
@@ -68,7 +66,6 @@ func ra1OutsidePeer(peer string) ([]string, error) {
 	return []string{
 		"0.0.0.1-" + a.Prev().String(),
 		a.Next().String() + "-255.255.255.255",
-		"::1-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
 	}, nil
 }
 
@@ -178,10 +175,10 @@ func TestRA1SpawnAndGuard(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(outside) != 3 {
+	if len(outside) != 2 {
 		t.Fatal("unexpected firewall interval count")
 	}
-	for _, ip := range []string{"0.0.0.1", "10.160.1.1", "10.160.1.2", "10.160.1.3", "127.0.0.1", "8.8.8.8", "224.0.0.1", "255.255.255.255", "::1", "2001:db8::1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"} {
+	for _, ip := range []string{"0.0.0.1", "10.160.1.1", "10.160.1.2", "10.160.1.3", "127.0.0.1", "8.8.8.8", "224.0.0.1", "255.255.255.255"} {
 		a := netip.MustParseAddr(ip)
 		hit := false
 		for _, p := range outside {

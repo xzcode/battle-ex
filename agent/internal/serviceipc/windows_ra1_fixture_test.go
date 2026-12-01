@@ -16,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tailscale/wf"
 	"github.com/xzcode/battle-ex/agent/internal/roomnet"
+	"golang.org/x/sys/windows"
 )
 
 type ra1Result struct {
@@ -47,6 +49,57 @@ func ra1SHA(t *testing.T, path, expected string) []byte {
 		t.Fatalf("unexpected pinned RA1 component: %s", filepath.Base(path))
 	}
 	return data
+}
+
+// Use WFP's address-family-specific ALE layers, avoiding special IPv6
+// literal addresses that Windows NetSecurity rejects. These filters only
+// deny traffic of this exact reviewed executable. They do not allow any
+// traffic or change any machine-wide firewall setting. Dynamic sessions
+// are automatically removed when their owning test process terminates.
+func ra1BlockIPv6(exe string) (*wf.Session, error) {
+	appID, err := wf.AppID(exe)
+	if err != nil || appID == "" {
+		return nil, fmt.Errorf("resolve RA1 WFP application identity: %v", err)
+	}
+	session, err := wf.New(&wf.Options{
+		Name:                    "Battle EX RA1 CI IPv6 isolation",
+		Dynamic:                 true,
+		TransactionStartTimeout: 10 * time.Second,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open dynamic RA1 WFP session: %w", err)
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = session.Close()
+		}
+	}()
+	guid, err := windows.GenerateGUID()
+	if err != nil {
+		return nil, err
+	}
+	layerID := wf.SublayerID(guid)
+	// A hard block cannot be overridden by a later permit. No permit
+	// filters are installed. The only condition is the exact app ID.
+	if err = session.AddSublayer(&wf.Sublayer{ID: layerID, Name: "Battle EX RA1 CI IPv6 deny", Weight: 0xffff}); err != nil {
+		return nil, fmt.Errorf("RA1 WFP sublayer: %w", err)
+	}
+	for _, layer := range []wf.LayerID{wf.LayerALEAuthConnectV6, wf.LayerALEAuthRecvAcceptV6} {
+		id, err := windows.GenerateGUID()
+		if err != nil {
+			return nil, err
+		}
+		rule := &wf.Rule{ID: wf.RuleID(id), Name: "Battle EX RA1 CI block " + layer.String(), Layer: layer, Sublayer: layerID,
+			Weight: 100, Action: wf.ActionBlock, HardAction: true, Conditions: []*wf.Match{
+				{Field: wf.FieldALEAppID, Op: wf.MatchTypeEqual, Value: appID},
+			}}
+		if err = session.AddRule(rule); err != nil {
+			return nil, fmt.Errorf("RA1 WFP IPv6 layer %s: %w", layer.String(), err)
+		}
+	}
+	ok = true
+	return session, nil
 }
 
 func runRA1Fixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier func(string), peerStatus func() (roomnet.PeerStatus, bool)) ra1Result {
@@ -114,7 +167,16 @@ func runRA1Fixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier 
 	}
 	addRule("game-udp-in", "Inbound", "Allow", remoteIP, " -Protocol UDP -LocalPort 1234 -RemotePort 1234 -LocalAddress "+quote(localIP)+" -InterfaceAlias 'battle0'")
 	addRule("game-udp-out", "Outbound", "Allow", remoteIP, " -Protocol UDP -LocalPort 1234 -RemotePort 1234 -LocalAddress "+quote(localIP)+" -InterfaceAlias 'battle0'")
-	t.Log("PASS: game-specific firewall ranges installed and effective; only signed peer address permitted")
+	ipv6Guard, err := ra1BlockIPv6(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := ipv6Guard.Close(); err != nil {
+			t.Errorf("close RA1 dynamic WFP session: %v", err)
+		}
+	}()
+	t.Log("PASS: effective IPv4 game firewall rules and native dynamic IPv6 application deny filters installed")
 
 	barrier("ra1-ready")
 	output, err := os.Create(filepath.Join(t.TempDir(), "ra1-process.log"))
