@@ -340,3 +340,36 @@ reachability are not a CS 1.6 gameplay/connection certificate.
 A legitimate full Windows client is still required for real join,
 movement, shooting, state synchronization and game continuity.
 No commercial game client license has been obtained by this fixture.
+
+## G4 first native attempt (2026-12-01)
+
+[Run 46585858922](https://github.com/xzcode/battle-ex/actions/runs/46585858922)
+on commit 3f6426815565ff9d29492f33e706105ad003b45c verified official
+SteamCMD app 90/cstrike installation on the actual Windows host,
+including build ID 15961496, HLDS executable, game DLL and de_dust2.
+The first SteamCMD invocation reported complete required files but
+exited 7; the bounded retry completed successfully. Both native peers
+passed the existing connected-room TCP/UDP baseline. The host then
+timed out querying its own HLDS UDP endpoint; redirected console output
+was empty. No remote game query or client gameplay is certified.
+The separate forced-relay Teeworlds mode did not run because all three
+temporary HTTPS tunnel attempts failed; ICE/game-ICE, including live
+game continuity, and forced-relay native network modes passed.
+The existing native Windows network and desktop build workflows passed.
+
+The next candidate uses the Windows CreateProcess API to start the
+unmodified HLDS executable with a fresh console, no inherited standard
+handles, explicit overlay address and port, and engine -condebug logs.
+It writes a fixture-only server.cfg in the disposable installation,
+so stock map configuration cannot overwrite the expected hostname or
+LAN settings. Its firewall rule permits only the authorized room host's
+local query and the authorized remote peer at the overlay UDP endpoint.
+The host must first prove that its actual process owns exactly the
+intended UDP listener, then pass real local A2S_INFO/A2S_PLAYER. It
+checks the same listener again after all remote query rounds and
+terminates the process before withdrawing the overlay. Bounded engine
+log tails and separate listener/query failure states improve diagnosis.
+The earlier timeout did not establish whether console initialization,
+binding or local packet handling was the root cause. Native rerun is
+required. No client download, ownership bypass, public exposure or
+commercial gameplay claim.

@@ -10,10 +10,163 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
+
+// HLDS uses Windows console APIs, not necessarily stdout/stderr byte
+// streams. CreateProcess with a fresh console and without
+// STARTF_USESTDHANDLES gives the unmodified executable real console
+// handles. Go exec.Cmd's redirected handles are unsuitable here.
+type hldsProcess struct {
+	handle windows.Handle
+	pid    uint32
+}
+
+func startHLDSConsole(root, localIP, name string) (*hldsProcess, error) {
+	exe := filepath.Join(root, "hlds.exe")
+	args := []string{exe, "-console", "-condebug", "-game", "cstrike",
+		"-ip", localIP, "-port", "27015", "-nomaster",
+		"+ip", localIP, "+port", "27015", "+sv_lan", "1",
+		"+maxplayers", "4", "+hostname", name, "+map", "de_dust2"}
+	for i, arg := range args {
+		args[i] = syscall.EscapeArg(arg)
+	}
+	app, err := windows.UTF16PtrFromString(exe)
+	if err != nil {
+		return nil, err
+	}
+	line, err := windows.UTF16PtrFromString(strings.Join(args, " "))
+	if err != nil {
+		return nil, err
+	}
+	dir, err := windows.UTF16PtrFromString(root)
+	if err != nil {
+		return nil, err
+	}
+	// Do not expose Battle EX bearer tokens or workflow credentials.
+	var env []string
+	for _, item := range os.Environ() {
+		key, _, _ := strings.Cut(item, "=")
+		key = strings.ToUpper(key)
+		if strings.HasPrefix(key, "BATTLE_") || strings.HasPrefix(key, "GITHUB_") ||
+			strings.HasPrefix(key, "ACTIONS_") || key == "GH_TOKEN" || key == "GITHUB_TOKEN" {
+			continue
+		}
+		env = append(env, item)
+	}
+	sort.Slice(env, func(i, j int) bool { return strings.ToUpper(env[i]) < strings.ToUpper(env[j]) })
+	var block []uint16
+	for _, item := range env {
+		value, err := windows.UTF16FromString(item)
+		if err != nil {
+			return nil, err
+		}
+		block = append(block, value...)
+	}
+	block = append(block, 0)
+	if len(block) == 1 {
+		block = append(block, 0)
+	}
+	var startup windows.StartupInfo
+	startup.Cb = uint32(unsafe.Sizeof(startup))
+	var proc windows.ProcessInformation
+	err = windows.CreateProcess(app, line, nil, nil, false,
+		windows.CREATE_NEW_CONSOLE|windows.CREATE_UNICODE_ENVIRONMENT,
+		&block[0], dir, &startup, &proc)
+	if err != nil {
+		return nil, err
+	}
+	_ = windows.CloseHandle(proc.Thread)
+	return &hldsProcess{handle: proc.Process, pid: proc.ProcessId}, nil
+}
+
+func (p *hldsProcess) alive() error {
+	wait, err := windows.WaitForSingleObject(p.handle, 0)
+	if err != nil {
+		return err
+	}
+	if wait == uint32(windows.WAIT_TIMEOUT) {
+		return nil
+	}
+	if wait != windows.WAIT_OBJECT_0 {
+		return fmt.Errorf("unexpected HLDS wait result %d", wait)
+	}
+	var exit uint32
+	if err = windows.GetExitCodeProcess(p.handle, &exit); err != nil {
+		return err
+	}
+	return fmt.Errorf("official HLDS exited (code=%d)", exit)
+}
+
+func (p *hldsProcess) close() error {
+	defer windows.CloseHandle(p.handle)
+	if wait, err := windows.WaitForSingleObject(p.handle, 0); err != nil {
+		return err
+	} else if wait == uint32(windows.WAIT_TIMEOUT) {
+		if err = windows.TerminateProcess(p.handle, 1); err != nil {
+			return err
+		}
+	}
+	wait, err := windows.WaitForSingleObject(p.handle, 5000)
+	if err != nil {
+		return err
+	}
+	if wait != windows.WAIT_OBJECT_0 {
+		return fmt.Errorf("official HLDS did not stop: wait=%d", wait)
+	}
+	return nil
+}
+
+// Inspect only this process's intended game port, never disclose
+// other runner interfaces. Distinguish no listener from wrong binding.
+func hldsEndpoint(pid uint32, localIP string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	script := fmt.Sprintf("$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $rows=@(Get-NetUDPEndpoint -ErrorAction Stop | Where-Object { $_.OwningProcess -eq %d -and $_.LocalPort -eq 27015 } | Select-Object -ExpandProperty LocalAddress); if($rows.Count -eq 0){'missing'} elseif($rows.Count -eq 1 -and $rows[0] -eq '%s'){'exact'} else {'wrong-binding'}", pid, localIP)
+	out, err := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script).Output()
+	if err != nil {
+		return "", fmt.Errorf("HLDS endpoint inspection: %w", err)
+	}
+	state := strings.TrimSpace(string(out))
+	if state != "missing" && state != "exact" && state != "wrong-binding" {
+		return "", fmt.Errorf("unexpected HLDS endpoint inspection result")
+	}
+	return state, nil
+}
+
+func hldsConsoleTail(t *testing.T, root, name, nonce string) {
+	t.Helper()
+	found := false
+	for _, rel := range []string{"qconsole.log", "cstrike/qconsole.log", "valve/qconsole.log"} {
+		path := filepath.Join(root, rel)
+		f, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		st, err := f.Stat()
+		if err != nil {
+			f.Close()
+			continue
+		}
+		size := min(st.Size(), int64(5000))
+		raw := make([]byte, size)
+		n, _ := f.ReadAt(raw, st.Size()-size)
+		f.Close()
+		log := strings.NewReplacer(name, "[fixture-name]", nonce, "[fixture]").Replace(string(raw[:n]))
+		t.Logf("HLDS %s tail: %s", rel, log)
+		found = true
+	}
+	if !found {
+		t.Log("HLDS -condebug log not produced; startup failure may precede engine initialization")
+	}
+}
 
 // Run only the legitimate anonymous HLDS server. The other Windows
 // peer is a query-protocol test client, not a licensed CS 1.6 player.
@@ -24,12 +177,12 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 	}
 	name := "BattleEX-CS16-" + nonce[:16]
 	target := remoteIP
-	var cmd *exec.Cmd
-	var done chan error
+	var process *hldsProcess
 	if role == "a" {
 		root := os.Getenv("BATTLE_CI_HLDS_DIR")
-		if root == "" {
-			t.Fatal("official HLDS install not available")
+		expectedRoot := filepath.Join(os.Getenv("RUNNER_TEMP"), "battle-ex-hlds-ci", "server")
+		if root == "" || !strings.EqualFold(filepath.Clean(root), filepath.Clean(expectedRoot)) {
+			t.Fatal("official HLDS disposable install not available")
 		}
 		for _, path := range []string{"hlds.exe", "cstrike/dlls/mp.dll", "cstrike/maps/de_dust2.bsp"} {
 			st, err := os.Stat(filepath.Join(root, path))
@@ -39,61 +192,67 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 		}
 		rule := "Battle EX G4 private CS16 HLDS"
 		args := []string{"advfirewall", "firewall", "add", "rule", "name=" + rule, "dir=in", "action=allow",
-			"protocol=UDP", "localport=27015", "localip=" + localIP, "remoteip=" + remoteIP, "profile=any"}
+			"protocol=UDP", "localport=27015", "localip=" + localIP, "remoteip=" + localIP + "," + remoteIP, "profile=any"}
 		if out, err := exec.Command("netsh", args...).CombinedOutput(); err != nil {
 			t.Fatalf("scoped HLDS firewall rule: %v (%s)", err, out)
 		}
-		t.Cleanup(func() { _ = exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name="+rule).Run() })
-		logPath := filepath.Join(t.TempDir(), "hlds-console.log")
-		output, err := os.Create(logPath)
-		if err != nil {
+		defer func() {
+			if err := exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name="+rule).Run(); err != nil {
+				t.Errorf("remove scoped HLDS firewall rule: %v", err)
+			}
+		}()
+		// Replace only the disposable install's stock server config so
+		// map startup cannot overwrite the fixture identity or LAN mode.
+		config := strings.Join([]string{
+			"hostname " + name, "sv_lan 1", `sv_password ""`, `rcon_password ""`,
+			"mp_timelimit 0", "mp_winlimit 0", "mp_maxrounds 0", "log on",
+		}, "\n") + "\n"
+		if err := os.WriteFile(filepath.Join(root, "cstrike", "server.cfg"), []byte(config), 0600); err != nil {
 			t.Fatal(err)
 		}
-		// The exact overlay bind and sv_lan/nomaster keep the fixture
-		// private. Do not modify VAC, use patches, or emulate login.
-		cmd = exec.Command(filepath.Join(root, "hlds.exe"), "-console", "-game", "cstrike", "-ip", localIP,
-			"-port", "27015", "-nomaster", "+sv_lan", "1", "+maxplayers", "4", "+map", "de_dust2", "+hostname", name)
-		cmd.Dir = root
-		for _, item := range os.Environ() {
-			key, _, _ := strings.Cut(item, "=")
-			key = strings.ToUpper(key)
-			if strings.HasPrefix(key, "BATTLE_") || strings.HasPrefix(key, "GITHUB_") || strings.HasPrefix(key, "ACTIONS_") ||
-				key == "GH_TOKEN" || key == "GITHUB_TOKEN" {
-				continue
-			}
-			cmd.Env = append(cmd.Env, item)
+		var err error
+		process, err = startHLDSConsole(root, localIP, name)
+		if err != nil {
+			t.Fatalf("start official HLDS independent console: %v", err)
 		}
-		cmd.Stdout, cmd.Stderr = output, output
-		if err = cmd.Start(); err != nil {
-			output.Close()
-			t.Fatal("start official HLDS", err)
-		}
-		done = make(chan error, 1)
-		go func() { e := cmd.Wait(); output.Close(); done <- e; close(done) }()
-		t.Cleanup(func() {
-			_ = cmd.Process.Kill()
-			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
-				t.Error("HLDS did not exit")
+		defer func() {
+			if e := process.close(); e != nil {
+				t.Error(e)
 			}
 			if t.Failed() {
-				raw, _ := os.ReadFile(logPath)
-				log := strings.ReplaceAll(string(raw), nonce, "[fixture]")
-				if len(log) > 5000 {
-					log = log[len(log)-5000:]
-				}
-				t.Logf("official HLDS console tail: %s", log)
+				hldsConsoleTail(t, root, name, nonce)
 			}
-		})
+		}()
 		target = localIP
+		// Gate A: prove the engine owns the intended listener BEFORE
+		// sending any query. No wildcard or physical-address fallback.
 		var lastErr error
+		var state string
 		ready := false
-		for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); {
-			select {
-			case e := <-done:
-				t.Fatalf("official HLDS exited before query ready: %v", e)
-			default:
+		for deadline := time.Now().Add(65 * time.Second); time.Now().Before(deadline); {
+			if err := process.alive(); err != nil {
+				t.Fatal(err)
+			}
+			state, lastErr = hldsEndpoint(process.pid, localIP)
+			if lastErr == nil && state == "wrong-binding" {
+				t.Fatal("official HLDS bound UDP 27015 outside the authorized overlay address")
+			}
+			if lastErr == nil && state == "exact" {
+				ready = true
+				break
+			}
+			time.Sleep(750 * time.Millisecond)
+		}
+		if !ready {
+			t.Fatalf("official HLDS did not create its overlay UDP listener: state=%s error=%v", state, lastErr)
+		}
+		t.Log("PASS: official HLDS process owns exact signed overlay UDP listener")
+		// Gate B: prove both real query responses from the local host.
+		// Windows firewall rule covers only local self-query and remote peer.
+		ready = false
+		for deadline := time.Now().Add(45 * time.Second); time.Now().Before(deadline); {
+			if err := process.alive(); err != nil {
+				t.Fatal(err)
 			}
 			_, _, lastErr = hldsQuery(localIP, target, name, 27015)
 			if lastErr == nil {
@@ -103,16 +262,9 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 			time.Sleep(500 * time.Millisecond)
 		}
 		if !ready {
-			t.Fatalf("official HLDS not query-ready: %v", lastErr)
+			t.Fatalf("official HLDS listener exists but A2S not query-ready: %v", lastErr)
 		}
-		// Confirm the listening endpoint belongs to the actual process,
-		// bound to the authorized IPv4, not a wildcard or public address.
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		script := fmt.Sprintf("$rows=@(Get-NetUDPEndpoint -OwningProcess %d -LocalPort 27015 -ErrorAction Stop | Select-Object -ExpandProperty LocalAddress); if($rows.Count -ne 1 -or $rows[0] -ne '%s'){throw 'HLDS not exclusively bound to expected overlay IPv4'}", cmd.Process.Pid, localIP)
-		if out, err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput(); err != nil {
-			t.Fatalf("verify private HLDS UDP endpoint: %v (%s)", err, out)
-		}
+
 		t.Log("PASS: official Valve HLDS running de_dust2 on authorized overlay address")
 	} else if role != "b" {
 		t.Fatal("invalid HLDS fixture role")
@@ -128,11 +280,9 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 		var elapsed time.Duration
 		success := false
 		for deadline := time.Now().Add(25 * time.Second); time.Now().Before(deadline); {
-			if done != nil {
-				select {
-				case e := <-done:
-					t.Fatalf("official HLDS stopped: %v", e)
-				default:
+			if process != nil {
+				if e := process.alive(); e != nil {
+					t.Fatal(e)
 				}
 			}
 			result, elapsed, err = hldsQuery(localIP, target, name, 27015)
@@ -149,6 +299,14 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 		t.Logf("PASS: actual HLDS %s query %d/%d, protocol=%d map=%s folder=%s format=%s",
 			map[bool]string{true: "local", false: "remote overlay"}[role == "a"], i, hldsQueryRounds, result.Protocol, result.Map, result.Folder, result.Format)
 		barrier(fmt.Sprintf("hlds-query-%d", i))
+	}
+	if process != nil {
+		if err := process.alive(); err != nil {
+			t.Fatal(err)
+		}
+		if state, err := hldsEndpoint(process.pid, localIP); err != nil || state != "exact" {
+			t.Fatalf("HLDS listener changed during query rounds: state=%s error=%v", state, err)
+		}
 	}
 	// No raw server settings, game files or credentials in artifacts.
 	result.Name = "verified-fixture-name"
