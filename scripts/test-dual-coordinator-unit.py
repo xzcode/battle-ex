@@ -150,5 +150,48 @@ class IceGateTests(unittest.TestCase):
         self.assertFalse(self.gate.verified())
         self.resume.assert_called_once()
 
+class GameSoakGateTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 100.0
+        self.gate = coordinator.GameSoakGate(lambda: self.now)
+        self.both = {"a", "b"}
+
+    def test_actual_elapsed_intervals_and_idempotence(self):
+        self.gate.phase("game-fallback", {"a"})
+        self.assertIsNone(self.gate.start)
+        self.gate.phase("game-fallback", self.both)
+        self.assertEqual(self.gate.start, 100.0)
+        for i in range(1, 5):
+            self.now += 30
+            self.gate.phase(f"game-soak-{i}", {"a"})
+            self.assertEqual(len(self.gate.intervals), i-1)
+            self.gate.phase(f"game-soak-{i}", self.both)
+            self.gate.phase(f"game-soak-{i}", self.both)
+        self.assertTrue(self.gate.verified())
+        self.assertEqual(self.gate.seconds(), 120.0)
+        self.gate.phase("game-fallback", self.both)
+        self.assertEqual(self.gate.seconds(), 120.0)
+
+    def test_reject_early_and_skipped_round(self):
+        with self.assertRaisesRegex(RuntimeError, "too early or out of order"):
+            self.gate.phase("game-soak-1", self.both)
+        self.gate.phase("game-fallback", self.both)
+        self.now += 29.9
+        with self.assertRaisesRegex(RuntimeError, "too early or out of order"):
+            self.gate.phase("game-soak-1", self.both)
+        self.now += 1
+        with self.assertRaisesRegex(RuntimeError, "too early or out of order"):
+            self.gate.phase("game-soak-2", self.both)
+        self.assertFalse(self.gate.verified())
+        self.assertEqual(self.gate.seconds(), 0)
+
+    def test_game_ice_phase_order(self):
+        self.assertEqual(coordinator.GAME_ICE_PHASES, (
+            "game-ready", "game-joined", "game-message", "ice-ready",
+            "game-direct-ready", "game-direct-message", "ice-proven",
+            "relay-restored", "game-fallback-ready", "game-fallback",
+            "game-soak-1", "game-soak-2", "game-soak-3", "game-soak-4", "game-synced",
+        ))
+
 if __name__ == "__main__":
     unittest.main()

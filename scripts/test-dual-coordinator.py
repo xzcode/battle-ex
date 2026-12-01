@@ -26,10 +26,20 @@ OUT.mkdir(parents=True, exist_ok=True)
 ROLES = ("a", "b")
 REPO = "xzcode/battle-ex"
 MODE = os.environ.get("BATTLE_DUAL_MODE", "relay")
-assert MODE in ("relay", "ice", "game")
+assert MODE in ("relay", "ice", "game", "game-ice")
+GAME_MODE = MODE in ("game", "game-ice")
+ICE_MODE = MODE in ("ice", "game-ice")
 ICE_PHASES = ("ice-ready", "ice-proven", "relay-restored")
-GAME_PHASES = ("game-ready", "game-joined", "game-message", "game-synced")
-PHASES = ("ready", "traffic") + (ICE_PHASES if MODE == "ice" else GAME_PHASES if MODE == "game" else ()) + ("discovery", "left")
+GAME_START = ("game-ready", "game-joined", "game-message")
+SOAK_ROUNDS = 4
+SOAK_INTERVAL = 30
+SOAK_PHASES = tuple(f"game-soak-{i}" for i in range(1, SOAK_ROUNDS + 1))
+GAME_PHASES = GAME_START + ("game-synced",)
+GAME_ICE_PHASES = GAME_START + ("ice-ready", "game-direct-ready", "game-direct-message", "ice-proven",
+    "relay-restored", "game-fallback-ready", "game-fallback") + SOAK_PHASES + ("game-synced",)
+PHASES = ("ready", "traffic") + (
+    GAME_ICE_PHASES if MODE == "game-ice" else ICE_PHASES if MODE == "ice"
+    else GAME_PHASES if MODE == "game" else ()) + ("discovery", "left")
 GAME_COMMIT = "5d682733e482950f686663c129adc4b751c8d790"
 assert os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Linux"
 assert os.environ.get("GITHUB_REPOSITORY") == REPO and os.environ.get("GITHUB_REF") == "refs/heads/master"
@@ -43,6 +53,7 @@ nonce = secrets.token_hex(16)
 processes, logs = [], []
 server = None
 ice_gate = None
+game_soak = None
 process_lock = threading.Lock()
 stopped = threading.Event()
 
@@ -183,7 +194,7 @@ def peer_public_keys(d):
                 "-n",f"dual-peer-key-{MODE}-{role}-{attempt}","-D",str(target)],
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
             return r.returncode == 0 and (target/"public.pem").is_file() and (target/"peer.json").is_file()
-        wait_for("public key from runner "+role,900 if MODE == "game" else 420,download)
+        wait_for("public key from runner "+role,900 if GAME_MODE else 420,download)
         meta = json.loads((target/"peer.json").read_text())
         if (meta["run"],meta["attempt"],meta["sha"],meta["mode"],meta["role"]) != (run_id,attempt,sha,MODE,role):
             raise ValueError("wrong peer artifact identity")
@@ -256,6 +267,37 @@ class IceGate:
     def verified(self):
         return self.paused_ever and set(self.direct) == set(ROLES) and all(self.direct.values())
 
+class GameSoakGate:
+    """Coordinator monotonic-clock proof, only after both game peers attest
+    each fresh message. Repeated barrier polls cannot shorten the interval."""
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.start = None
+        self.last = None
+        self.intervals = []
+
+    def phase(self, phase, reached):
+        if reached != set(ROLES):
+            return
+        if phase == "game-fallback":
+            if self.start is None:
+                self.start = self.last = self.clock()
+        elif phase in SOAK_PHASES:
+            index = SOAK_PHASES.index(phase)
+            if index < len(self.intervals):
+                return
+            now = self.clock()
+            if self.last is None or index != len(self.intervals) or now - self.last < SOAK_INTERVAL:
+                raise RuntimeError("game soak round too early or out of order")
+            self.intervals.append(now - self.last)
+            self.last = now
+
+    def verified(self):
+        return len(self.intervals) == SOAK_ROUNDS and all(x >= SOAK_INTERVAL for x in self.intervals)
+
+    def seconds(self):
+        return sum(self.intervals)
+
 class Control(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # Never log bearer tokens, bodies or signed URLs.
@@ -297,12 +339,14 @@ class Control(http.server.BaseHTTPRequestHandler):
                         return self.send_json(409, {})
                     reached = barriers.setdefault(phase, set()) | {role}
                     state = {}
-                    if MODE == "ice" and phase in ICE_PHASES:
-                        try:
+                    try:
+                        if ICE_MODE and phase in ICE_PHASES:
                             state = ice_gate.phase(phase, role, body, reached)
-                        except RuntimeError:
-                            failed_peers.add(role)
-                            return self.send_json(200, {"ready": False, "failed": True})
+                        if MODE == "game-ice":
+                            game_soak.phase(phase, reached)
+                    except RuntimeError:
+                        failed_peers.add(role)
+                        return self.send_json(200, {"ready": False, "failed": True})
                     barriers[phase] = reached
                     return self.send_json(200, {"ready": reached == set(ROLES),
                                                 "failed": bool(failed_peers), **state})
@@ -320,17 +364,23 @@ class Control(http.server.BaseHTTPRequestHandler):
                     if any(report.get(k) is not True for k in keys) or type(report.get("discoveryReceived")) is not bool:
                         return self.send_json(400, {})
                     extra = ()
-                    if MODE == "ice":
+                    if ICE_MODE:
                         if (type(report.get("directTraffic")) is not bool
                             or report["directTraffic"] != ice_gate.direct.get(role)
                             or report.get("fallbackTraffic") is not True
                             or not ice_gate.signal_stopped):
                             return self.send_json(400, {})
                         extra = ("directTraffic", "fallbackTraffic")
-                    if MODE == "game":
+                    if GAME_MODE:
                         if report.get("gameCommit") != GAME_COMMIT or report.get("gameJoined") is not True or report.get("gameSynced") is not True:
                             return self.send_json(400, {})
-                        extra = ("gameCommit", "gameJoined", "gameSynced")
+                        extra += ("gameCommit", "gameJoined", "gameSynced")
+                    if MODE == "game-ice":
+                        if (report.get("directTraffic") is not True or report.get("gameContinuous") is not True
+                            or type(report.get("gameMessages")) is not int or report["gameMessages"] != 3 + SOAK_ROUNDS
+                            or not game_soak.verified() or not ice_gate.verified()):
+                            return self.send_json(400, {})
+                        extra += ("gameContinuous", "gameMessages")
                     results[role] = {k: report[k] for k in keys + ("discoveryReceived",) + extra}
                     return self.send_json(200, {"recorded": True})
             self.send_json(404, {})
@@ -341,7 +391,7 @@ def on_stop(*_):
     stopped.set()
 
 def main():
-    global server, fixture_room, ice_gate
+    global server, fixture_room, ice_gate, game_soak
     signal.signal(signal.SIGTERM, on_stop)
     signal.signal(signal.SIGINT, on_stop)
     with tempfile.TemporaryDirectory(prefix="battle-dual-") as temp:
@@ -372,8 +422,8 @@ def main():
                  BATTLE_BIND="127.0.0.1", BATTLE_PORT="18441", BATTLE_STATE_MODE="memory", BATTLE_MONGO_URI="",
                  BATTLE_NETWORK_ISSUER_KEY_FILE=str(issuer_file), BATTLE_NETWORK_RELAY_SECRET_FILE=str(relay_secret),
                  BATTLE_NETWORK_RELAY_URL=public.replace("https://","wss://")+"/relay/v1",
-                 BATTLE_NETWORK_ICE="true" if MODE == "ice" else "false",
-                 BATTLE_NETWORK_STUN_URL="stun:stun.cloudflare.com:3478" if MODE == "ice" else "",
+                 BATTLE_NETWORK_ICE="true" if ICE_MODE else "false",
+                 BATTLE_NETWORK_STUN_URL="stun:stun.cloudflare.com:3478" if ICE_MODE else "",
                  BATTLE_NETWORK_GAME_DISCOVERY="true",
                  BATTLE_NETWORK_RELAY_DIRECTORY_FILE="", BATTLE_NETWORK_LEASE_SECONDS="840",
                  BATTLE_COMPETITION_RESULT_ISSUER="", BATTLE_COMPETITION_RANKED_GAMES="",
@@ -395,7 +445,7 @@ def main():
                 context=tls,want=201)
         a,b = (accounts[role]["token"] for role in ROLES)
         room = http_json(local_api,"/api/v1/rooms","POST",
-            {"name":"Dual Windows CI","gameId":"custom" if MODE == "game" else "warcraft3","capacity":2,"visibility":"PRIVATE"},
+            {"name":"Dual Windows CI","gameId":"custom" if GAME_MODE else "warcraft3","capacity":2,"visibility":"PRIVATE"},
             a,tls,201)
         fixture_room = room["id"]
         invite = http_json(local_api,f"/api/v1/rooms/{fixture_room}/invitation",token=a,context=tls)
@@ -406,7 +456,7 @@ def main():
         data_relay = relay_process("relay",18442)
         proxy_args = [ROOT/"ci-bin/dual-proxy","-api",local_api,"-relay",local_relay,
             "-control","http://127.0.0.1:18443","-ca",cert,"-room",fixture_room]
-        if MODE == "ice":
+        if ICE_MODE:
             # Both backends use the real relay binary and identical signed
             # room authority. Only the appropriate route is exposed by the
             # proxy, allowing an actual data-only outage without killing ICE.
@@ -428,6 +478,8 @@ def main():
                     raise RuntimeError("signaling relay did not stop")
                 print("Fallback proof: ICE signaling stopped; WSS data relay remains active",flush=True)
             ice_gate = IceGate(pause_data, resume_data, stop_signal)
+        if MODE == "game-ice":
+            game_soak = GameSoakGate()
         server = http.server.ThreadingHTTPServer(("127.0.0.1",18443),Control)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -466,24 +518,33 @@ def main():
         with lock:
             evidence = {"run":run_id,"attempt":attempt,"sha":sha,"mode":MODE,"peers":dict(results),
                         "failedPeers":sorted(failed_peers),
-                        "distinctRunnerIdentities":True,"forcedRelay":MODE != "ice"}
-            if MODE == "ice":
+                        "distinctRunnerIdentities":True,"forcedRelay":not ICE_MODE}
+            if ICE_MODE:
                 evidence.update({"iceSelected":dict(ice_gate.selected),
                                  "dataRelayStopped":ice_gate.paused_ever,
                                  "directVerified":ice_gate.verified(),
                                  "signalStopped":ice_gate.signal_stopped,
                                  "fallbackVerified":set(results) == set(ROLES) and
                                       all(r.get("fallbackTraffic") is True for r in results.values())})
+            if MODE == "game-ice":
+                evidence.update({"soakSeconds":round(game_soak.seconds(),3),
+                                 "soakRounds":len(game_soak.intervals),
+                                 "gameContinuityVerified":game_soak.verified() and set(results) == set(ROLES)
+                                     and all(r.get("gameContinuous") is True for r in results.values())})
         (OUT/"result.json").write_text(json.dumps(evidence,indent=2)+"\n")
         if evidence["failedPeers"]:
             raise RuntimeError("native peer failure reported: "+", ".join(evidence["failedPeers"]))
         print("PASS: two independent authenticated Windows jobs completed native TCP/UDP and cleanup",flush=True)
         if MODE == "game":
             print("PASS: pinned upstream Teeworlds native server/client joined and exchanged game messages through forced WSS relay",flush=True)
-        if MODE == "ice":
+        if ICE_MODE:
             if not evidence["directVerified"] or not evidence["fallbackVerified"]:
                 raise RuntimeError("ICE direct gate not proven; inspect result.json (fallback evidence retained)")
             print("PASS: direct traffic with WSS data relay stopped and actual WSS fallback after signaling loss",flush=True)
+        if MODE == "game-ice":
+            if not evidence["gameContinuityVerified"]:
+                raise RuntimeError("game session continuity/soak not proven")
+            print(f'PASS: same native Teeworlds session across direct-only and relay fallback; {evidence["soakRounds"]} fresh messages over {evidence["soakSeconds"]:.1f}s after fallback',flush=True)
 
 if __name__ == "__main__":
     code = 1

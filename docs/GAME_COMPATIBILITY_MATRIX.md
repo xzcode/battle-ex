@@ -42,7 +42,7 @@ database, domain, GitHub PAT or repository secrets.
 | Warcraft III LAN discover/join/gameplay | Open; exact lawful game binaries and interactive test |
 | Red Alert 2 LAN/IPX/edition compatibility | Open |
 | CS 1.6 dedicated server plus real Windows client | Open |
-| Open-source game's real LAN multiplayer | G3 Teeworlds source-built server/client fixture; result pending |
+| Open-source game's real LAN multiplayer | Passed: Teeworlds, run 46559200575 |
 | Commercial game result/anti-cheat certification | Open |
 
 No commercial game binaries are downloaded, copied or distributed by
@@ -230,3 +230,58 @@ Battle EX Go tests/vet, Windows agent and test cross-compile, and six
 coordinator tests passed locally. Native G3 rerun is required before
 claiming the route candidate fixes the observed problem. No commercial
 game compatibility, production deployment or release is implied.
+
+## G3 actual game session acceptance (2026-12-01)
+
+[Run 46559200575](https://github.com/xzcode/battle-ex/actions/runs/46559200575),
+commit c6471444d6622cdadeac092f6e9cfa27680bf651, completed all nine jobs
+successfully, including the six G1/G2 regression jobs. Both G3 Windows
+peers built the pinned unmodified upstream Teeworlds client and server,
+used the connected custom-room /24 without discovery, bound their
+native listeners, and completed five TCP/UDP round trips over forced WSS.
+The actual dedicated server saw the overlay player enter and remain in
+dm1, and the native headless client received valid game snapshots and
+two real game chat messages. Both peers revoked membership and removed
+the native virtual address on leave.
+
+Evidence: [host A](https://github.com/xzcode/battle-ex/actions/runs/46559200575/job/142341980065),
+[client B](https://github.com/xzcode/battle-ex/actions/runs/46559200575/job/142341979859),
+[coordinator](https://github.com/xzcode/battle-ex/actions/runs/46559200575/job/142341979837).
+The Windows connected-room candidate is now proven for this fixture;
+the original /32 timeout alone did not conclusively establish its cause.
+
+## G3 extension / initial G7: live game failover and timed continuity
+
+A fourth independent fixture mode, game-ice, retains the original
+forced-relay, ICE, and real-game regression modes. It uses the signed
+custom-room /24 with no broadcast profile and the same pinned upstream
+Teeworlds build. The game is started only once and must remain online:
+
+1. Both peers complete the native TCP/UDP baseline, then the actual
+   game joins and exchanges an initial unique message.
+2. Both peers must select ICE. The coordinator stops the real WSS data
+   relay while its independent signaling backend remains active. A
+   fresh game message and increasing actual ICE transmit/receive
+   counters on both peers are required before restoring the data relay.
+3. The coordinator restores the WSS data relay and waits for both peers
+   to report it connected before stopping ICE signaling. Both peers
+   must observe relay-fallback, then exchange a fresh game message.
+4. Four more distinct real game messages, separated by at least 30
+   seconds each, must arrive in the same original session over WSS.
+   The coordinator verifies each interval independently on its own
+   monotonic clock (at least 120 seconds total after fallback).
+5. The game server checks the authorized player list and exactly one
+   entry event. The client log must stay in STATE_ONLINE after its
+   original join; reconnecting cannot satisfy the gate. Room
+   withdrawal and native address cleanup remain required.
+
+The result includes direct/fallback proof, seven game messages per
+peer, same-session continuity, and the coordinator-observed soak time.
+The additional checks do not replace the proven G3 forced-relay
+fixture. Nine coordinator unit tests, Go evidence/phase-order tests,
+Go test/vet and Windows x64 test cross-compile passed before CI.
+Real Windows evidence for this extension is still pending. This is
+a short two-minute stability gate, not hours-long production soak,
+zero-packet-loss certification, two interactive human players, or
+commercial game certification. G4-G6 require legitimate game
+installations and authorization; they are not replaced by Teeworlds.

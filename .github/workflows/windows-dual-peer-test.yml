@@ -11,6 +11,7 @@ on:
       - 'agent/internal/serviceipc/windows_dual_test.go'
       - 'agent/internal/serviceipc/windows_game_fixture_test.go'
       - 'agent/internal/serviceipc/game_evidence_test.go'
+      - 'agent/internal/serviceipc/game_session_test.go'
       - 'scripts/build-ci-teeworlds.ps1'
       - 'agent/internal/roomnet/agent.go'
       - 'agent/go.mod'
@@ -28,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [relay, ice, game]
+        mode: [relay, ice, game, game-ice]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -147,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [relay, ice, game]
+        mode: [relay, ice, game, game-ice]
         peer: [a, b]
     runs-on: windows-2025
     timeout-minutes: 40
@@ -162,7 +163,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Build pinned upstream Teeworlds native client and server
-        if: matrix.mode == 'game'
+        if: matrix.mode == 'game' || matrix.mode == 'game-ice'
         shell: pwsh
         run: |
           ./scripts/build-ci-teeworlds.ps1

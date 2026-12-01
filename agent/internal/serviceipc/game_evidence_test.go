@@ -7,12 +7,17 @@ import (
 
 // Require the actual server log to name the expected overlay source IP.
 func gameEntered(log, remoteIP string) bool {
+	return gameEntryCount(log, remoteIP) > 0
+}
+
+func gameEntryCount(log, remoteIP string) int {
+	count := 0
 	for _, line := range strings.Split(log, "\n") {
 		if strings.Contains(line, "player has entered the game.") && strings.Contains(line, "addr="+remoteIP+":") {
-			return true
+			count++
 		}
 	}
-	return false
+	return count
 }
 
 func gameOnline(log string) bool {
@@ -45,6 +50,13 @@ func TestNativeGameEvidenceParsing(t *testing.T) {
 	}
 	if gameEntered("player has entered the game. ClientID=0 addr=10.160.0.20:50001", "10.160.0.2") {
 		t.Fatal("unrelated player accepted")
+	}
+	entry := "player has entered the game. ClientID=0 addr=10.160.0.2:50001"
+	if gameEntryCount(entry+"\n"+entry, "10.160.0.2") != 2 {
+		t.Fatal("re-entry evidence not detected")
+	}
+	if gameOnline("state change. last=2 current=3\nstate change. last=3 current=0\nstate change. last=2 current=3") {
+		t.Fatal("reconnected game session incorrectly considered continuous")
 	}
 	if !gameOnline("state change. last=1 current=2\nstate change. last=2 current=3") ||
 		gameOnline("state change. last=2 current=3\nstate change. last=3 current=0") {

@@ -38,9 +38,11 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		return s
 	}
 	mode := get("MODE")
-	if mode != "relay" && mode != "ice" && mode != "game" {
+	if mode != "relay" && mode != "ice" && mode != "game" && mode != "game-ice" {
 		t.Fatal("invalid transport mode")
 	}
+	gameMode := mode == "game" || mode == "game-ice"
+	iceMode := mode == "ice" || mode == "game-ice"
 	origin, issuer, token := get("ORIGIN"), get("ISSUER"), get("TOKEN")
 	user, peer, room, role, nonce := get("USER"), get("PEER"), get("ROOM"), get("ROLE"), get("NONCE")
 	other := "b"
@@ -172,7 +174,7 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		t.Logf("fixture adapter and routes: %s", out)
 	}()
 	discoveryProfile := "warcraft3-directed-v1"
-	if mode == "game" {
+	if gameMode {
 		discoveryProfile = ""
 	}
 	waitFor(t, "native adapter with authorized remote Windows peer", 120*time.Second, func() bool {
@@ -184,7 +186,7 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		return net.ParseIP(localIP).To4() != nil && net.ParseIP(remoteIP).To4() != nil && localIP != remoteIP
 	})
 	t.Log("PASS: real SCM pipe and Wintun overlay address")
-	if mode == "game" {
+	if gameMode {
 		// Explicitly verify the candidate's connected room prefix and that
 		// no discovery codec has been activated for this custom room.
 		waitFor(t, "custom game connected room /24 without discovery", 20*time.Second, func() bool {
@@ -213,7 +215,7 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	rules := []struct{ proto, port, local string }{
 		{"TCP", "39120", localIP}, {"UDP", "39121", localIP},
 	}
-	if mode != "game" {
+	if !gameMode {
 		rules = append(rules, struct{ proto, port, local string }{"UDP", "6112", broadcast.String()})
 	}
 	for i, spec := range rules {
@@ -265,7 +267,7 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	defer udp.Close()
 	t.Logf("PASS: Winsock bound TCP and UDP listeners to the authorized overlay IP (%s)", time.Since(bindStart).Round(time.Millisecond))
 	var discovery *net.UDPConn
-	if mode != "game" {
+	if !gameMode {
 		discovery, err = net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 6112})
 		if err != nil {
 			t.Fatal(err)
@@ -368,7 +370,7 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		s := status()
 		return len(s.Peers) == 1 && s.Peers[0].RelayConnected
 	})
-	if mode != "ice" {
+	if !iceMode {
 		t.Log("PASS: five native TCP and UDP round trips through forced WSS relay")
 	} else {
 		t.Log("PASS: five native TCP and UDP round trips with ICE enabled and relay available")
@@ -376,15 +378,15 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	barrier("traffic")
 
 	directTraffic, fallbackTraffic := false, false
-	if mode == "ice" {
-		icePeer := func() (roomnet.PeerStatus, bool) {
-			current := status()
-			if current.State != "running" || current.RoomID != room || len(current.Peers) != 1 {
-				return roomnet.PeerStatus{}, false
-			}
-			p := current.Peers[0]
-			return p, p.UserID == peer && p.IP == remoteIP && p.ICE != nil
+	icePeer := func() (roomnet.PeerStatus, bool) {
+		current := status()
+		if current.State != "running" || current.RoomID != room || len(current.Peers) != 1 {
+			return roomnet.PeerStatus{}, false
 		}
+		p := current.Peers[0]
+		return p, p.UserID == peer && p.IP == remoteIP && p.ICE != nil
+	}
+	if mode == "ice" {
 		selected := poll(70*time.Second, func() bool {
 			p, ok := icePeer()
 			return ok && p.Mode == "ice-selected" && p.ICE.Selected
@@ -467,8 +469,72 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		t.Log("PASS: native TCP and UDP traffic via restored WSS after actual ICE signaling loss")
 	}
 
-	if mode == "game" {
-		runNativeGameFixture(t, role, localIP, remoteIP, nonce, func(phase string) { barrier(phase) })
+	if gameMode {
+		var pathChecks *gameTransportChecks
+		if mode == "game-ice" {
+			directPeer := func() (roomnet.PeerStatus, bool) {
+				p, ok := icePeer()
+				return p, ok && p.Mode == "ice-selected" && p.ICE.Selected && !p.RelayConnected
+			}
+			fallbackPeer := func() bool {
+				p, ok := icePeer()
+				return ok && p.Mode == "relay-fallback" && p.RelayConnected && !p.ICE.Selected
+			}
+			var beforeTx, beforeRx uint64
+			pathChecks = &gameTransportChecks{
+				beginDirect: func() {
+					selected := poll(70*time.Second, func() bool {
+						p, ok := icePeer()
+						return ok && p.Mode == "ice-selected" && p.ICE.Selected
+					})
+					if p, ok := icePeer(); ok {
+						t.Logf("live game ICE selected=%t attempts=%d localReflexive=%d remoteReflexive=%d", selected,
+							p.ICE.Attempts, p.ICE.LocalReflexiveCandidates, p.ICE.RemoteReflexiveCandidates)
+					}
+					reply := barrier("ice-ready", map[string]any{"selected": selected})
+					if !reply.RelayPaused {
+						t.Fatal("live game direct path not proven: both peers must select ICE before stopping WSS data relay")
+					}
+					waitFor(t, "live game direct-only path", 25*time.Second, func() bool {
+						p, ok := directPeer()
+						if ok {
+							beforeTx, beforeRx = p.ICE.DirectTx, p.ICE.DirectRx
+						}
+						return ok
+					})
+					barrier("game-direct-ready")
+					t.Log("PASS: live game established direct path with actual WSS data relay stopped")
+				},
+				confirmDirect: func() {
+					waitFor(t, "live game direct packet counters advance", 10*time.Second, func() bool {
+						p, ok := directPeer()
+						return ok && p.ICE.DirectTx > beforeTx && p.ICE.DirectRx > beforeRx
+					})
+					directTraffic = true
+					t.Log("PASS: fresh real game message and increasing ICE counters while WSS data relay stopped")
+					barrier("ice-proven", map[string]any{"direct": true})
+				},
+				beginFallback: func() {
+					waitFor(t, "restored live game WSS data relay", 45*time.Second, func() bool {
+						p, ok := icePeer()
+						return ok && p.RelayConnected
+					})
+					if !barrier("relay-restored").SignalStopped {
+						t.Fatal("coordinator did not stop game ICE signaling")
+					}
+					waitFor(t, "live game relay fallback after signaling loss", 45*time.Second, fallbackPeer)
+					barrier("game-fallback-ready")
+					t.Log("PASS: live game switched to restored WSS fallback with ICE signaling stopped")
+				},
+				confirmFallback: func() {
+					if !fallbackPeer() {
+						t.Fatal("live game did not remain on authenticated WSS fallback")
+					}
+					fallbackTraffic = true
+				},
+			}
+		}
+		runNativeGameFixture(t, role, localIP, remoteIP, nonce, func(phase string) { barrier(phase) }, pathChecks)
 	} else {
 		sender, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(localIP)})
 		if err != nil {
@@ -512,14 +578,18 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	conn.Close()
 	barrier("left")
 	evidence := map[string]any{"tcp": true, "udp": true, "nativeAdapter": true, "relay": true, "cleanup": true, "discoveryReceived": gotDiscovery.Load()}
-	if mode == "ice" {
+	if iceMode {
 		evidence["directTraffic"] = directTraffic
 		evidence["fallbackTraffic"] = fallbackTraffic
 	}
-	if mode == "game" {
+	if gameMode {
 		evidence["gameCommit"] = teeworldsCommit
 		evidence["gameJoined"] = true
 		evidence["gameSynced"] = true
+	}
+	if mode == "game-ice" {
+		evidence["gameContinuous"] = true
+		evidence["gameMessages"] = gameFailoverMessageCount
 	}
 	var result struct{ Recorded bool }
 	if !control("result", map[string]any{"ok": true, "evidence": evidence}, &result) || !result.Recorded {

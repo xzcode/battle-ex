@@ -145,7 +145,7 @@ func gameConsoleRead(conn net.Conn, reader *bufio.Reader, predicate func(string)
 	return fmt.Errorf("local game console did not produce expected response")
 }
 
-func runNativeGameFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier func(string)) {
+func runNativeGameFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier func(string), pathChecks *gameTransportChecks) {
 	t.Helper()
 	root := os.Getenv("BATTLE_CI_GAME_DIR")
 	if root == "" || os.Getenv("BATTLE_CI_GAME_COMMIT") != teeworldsCommit {
@@ -162,12 +162,11 @@ func runNativeGameFixture(t *testing.T, role, localIP, remoteIP, nonce string, b
 	// Both addresses come from verified room snapshots. No public game
 	// server, public registration, or public console is involved.
 	player := "BattlePeer"
-	first := "bex-game-" + nonce + "-one"
-	second := "bex-game-" + nonce + "-two"
 	work := t.TempDir()
 	var game *nativeGameProcess
 	start := time.Now()
 	var observed time.Duration
+	var messages int
 	if role == "a" {
 		rule := "Battle EX G3 private Teeworlds"
 		args := []string{"advfirewall", "firewall", "add", "rule", "name=" + rule, "dir=in", "action=allow",
@@ -216,6 +215,9 @@ func runNativeGameFixture(t *testing.T, role, localIP, remoteIP, nonce string, b
 		requirePlayer := func() {
 			t.Helper()
 			game.alive(t)
+			if count := gameEntryCount(game.text(), remoteIP); count != 1 {
+				t.Fatalf("remote game player must enter exactly once; observed %d entries", count)
+			}
 			if _, err := fmt.Fprintln(console, "status"); err != nil {
 				t.Fatal("game status command failed")
 			}
@@ -231,20 +233,20 @@ func runNativeGameFixture(t *testing.T, role, localIP, remoteIP, nonce string, b
 				t.Fatal("game message command failed")
 			}
 		}
+		exchange := func(marker, phase string, delay time.Duration) {
+			if delay > 0 {
+				time.Sleep(delay)
+			}
+			requirePlayer()
+			say(marker)
+			barrier(phase)
+		}
+		messages, observed = exerciseLiveGame(t, nonce, barrier, exchange, pathChecks)
 		requirePlayer()
-		say(first)
-		barrier("game-message")
-		stable := time.Now()
-		time.Sleep(15 * time.Second)
-		requirePlayer()
-		say(second)
-		barrier("game-synced")
-		observed = time.Since(stable)
-		game.alive(t)
-		// Stop the dedicated server using its own local console only after
-		// both peers attest to the second real game message.
+		// Stop the dedicated server only after both peers attest to the
+		// final actual game message and the original player is still present.
 		_, _ = fmt.Fprintln(console, "shutdown")
-		t.Log("PASS: native Teeworlds server saw actual overlay player enter and remain in game; two in-game messages sent")
+		t.Logf("PASS: native Teeworlds server saw one overlay player enter once and remain in game; %d in-game messages sent", messages)
 	} else if role == "b" {
 		barrier("game-ready")
 		game = startNativeGame(t, filepath.Join(root, "teeworlds.exe"), work, []string{
@@ -255,25 +257,26 @@ func runNativeGameFixture(t *testing.T, role, localIP, remoteIP, nonce string, b
 		// Upstream enters STATE_ONLINE only after two valid game snapshots.
 		gameWait(t, game, "native Teeworlds client entered STATE_ONLINE from game snapshots", 100*time.Second, gameOnline)
 		barrier("game-joined")
-		gameWait(t, game, "native game client received first in-game chat", 30*time.Second, func(log string) bool {
-			return gameOnline(log) && gameMessage(log, first)
-		})
-		barrier("game-message")
-		stable := time.Now()
-		gameWait(t, game, "native game client received second in-game chat without disconnect", 45*time.Second, func(log string) bool {
-			return gameOnline(log) && gameMessage(log, second)
-		})
-		observed = time.Since(stable)
-		barrier("game-synced")
-		t.Log("PASS: native headless Teeworlds client joined a real game, received valid snapshots and both actual game chat messages")
+		exchange := func(marker, phase string, delay time.Duration) {
+			gameWait(t, game, "native game client received fresh chat without disconnect: "+phase, 40*time.Second+delay, func(log string) bool {
+				return gameOnline(log) && gameMessage(log, marker)
+			})
+			barrier(phase)
+		}
+		messages, observed = exerciseLiveGame(t, nonce, barrier, exchange, pathChecks)
+		t.Logf("PASS: native headless Teeworlds client joined a real game, received valid snapshots and %d fresh actual game chat messages without reconnecting", messages)
 	} else {
 		t.Fatal("invalid G3 peer role")
 	}
 	// Retain only structured non-secret evidence, no raw settings, game
 	// binary, credentials, or public network details.
+	transport := "forced-wss"
+	if pathChecks != nil {
+		transport = "direct-then-wss-fallback"
+	}
 	evidence := map[string]any{"game": "Teeworlds", "upstreamCommit": teeworldsCommit,
-		"role": role, "joined": true, "gameMessages": 2, "stableSeconds": observed.Seconds(),
-		"elapsedSeconds": time.Since(start).Seconds(), "transport": "forced-wss"}
+		"role": role, "joined": true, "continuousSession": true, "gameMessages": messages, "stableSeconds": observed.Seconds(),
+		"elapsedSeconds": time.Since(start).Seconds(), "transport": transport}
 	encoded, err := json.MarshalIndent(evidence, "", "  ")
 	if err != nil {
 		t.Fatal(err)

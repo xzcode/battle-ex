@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 assert os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Windows"
 assert os.environ.get("GITHUB_REPOSITORY") == "xzcode/battle-ex" and os.environ.get("GITHUB_REF") == "refs/heads/master"
 mode = os.environ.get("BATTLE_DUAL_MODE", "relay")
-assert mode in ("relay", "ice", "game")
+assert mode in ("relay", "ice", "game", "game-ice")
 role = os.environ["BATTLE_DUAL_ROLE"]
 assert role in ("a", "b")
 run, attempt, sha = (os.environ[x] for x in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA"))
