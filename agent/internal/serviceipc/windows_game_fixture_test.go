@@ -49,7 +49,18 @@ func startNativeGame(t *testing.T, exe, directory string, settings []string) *na
 	}
 	cmd := exec.Command(exe, "-f", "fixture.cfg")
 	cmd.Dir = directory
-	cmd.Env = append(os.Environ(), "SDL_VIDEODRIVER=dummy", "SDL_AUDIODRIVER=dummy")
+	cmd.Env = []string{}
+	for _, item := range os.Environ() {
+		key, _, _ := strings.Cut(item, "=")
+		key = strings.ToUpper(key)
+		if strings.HasPrefix(key, "BATTLE_") || strings.HasPrefix(key, "GITHUB_") ||
+			strings.HasPrefix(key, "ACTIONS_") || key == "GH_TOKEN" ||
+			key == "SDL_VIDEODRIVER" || key == "SDL_AUDIODRIVER" {
+			continue
+		}
+		cmd.Env = append(cmd.Env, item)
+	}
+	cmd.Env = append(cmd.Env, "SDL_VIDEODRIVER=dummy", "SDL_AUDIODRIVER=dummy")
 	cmd.Stdout, cmd.Stderr = output, output
 	if err := cmd.Start(); err != nil {
 		output.Close()
@@ -68,6 +79,31 @@ func startNativeGame(t *testing.T, exe, directory string, settings []string) *na
 		case <-game.done:
 		case <-time.After(5 * time.Second):
 			t.Error("upstream game process did not exit")
+		}
+		if t.Failed() {
+			secrets := []string{os.Getenv("BATTLE_DUAL_TOKEN"), os.Getenv("BATTLE_DUAL_NONCE")}
+			for _, line := range settings {
+				key, value, _ := strings.Cut(line, " ")
+				if strings.Contains(key, "password") {
+					secrets = append(secrets, value)
+				}
+			}
+			for _, path := range []string{game.log, filepath.Join(directory, "process.log")} {
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					continue
+				}
+				log := string(raw)
+				for _, secret := range secrets {
+					if secret != "" {
+						log = strings.ReplaceAll(log, secret, "[redacted]")
+					}
+				}
+				if len(log) > 4000 {
+					log = log[len(log)-4000:]
+				}
+				t.Logf("game failure diagnostics (%s): %s", filepath.Base(path), log)
+			}
 		}
 	})
 	return game

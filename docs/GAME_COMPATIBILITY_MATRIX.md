@@ -198,3 +198,35 @@ rendering, interactive player controls, two simultaneous playing clients,
 commercial game compatibility, or real-game ICE performance is claimed.
 The first Windows source build and game session must still run in CI
 before this gate can be marked passed.
+
+## G3 first run and Windows unicast route candidate (2026-12-01)
+
+[Run 46478453628](https://github.com/xzcode/battle-ex/actions/runs/46478453628)
+passed all six G1/G2 jobs. Both G3 Windows jobs built the pinned upstream
+Teeworlds server/client and established their native adapters and bound
+TCP/UDP listeners, but both timed out on TCP echo before starting the
+game. Actual game join and synchronization are not yet verified.
+
+The custom room used the original Windows /32 address plus peer host
+routes, unlike the verified connected /24 discovery room. The exact
+cause has not been proven by the first run. The new candidate pins
+[Network Core EX ff72a492](https://github.com/xzcode/network-core-ex/commit/ff72a492b3b2947a59dac168916adfa7d13661a9)
+from its isolated connected-room branch. Native Windows unicast rooms
+now opt into a connected private /24 derived from the verified signed
+snapshot. The core checks the full room prefix for route conflicts
+before and during configuration, excludes the prefix from underlay
+capture, and preserves exact peer /32 WireGuard and packet-guard
+authorization. No discovery rules are enabled for a custom room.
+Other platforms and existing explicit discovery profiles are unchanged.
+
+The G3 test requires a connected /24 with no discovery codec and still
+requires all five native TCP/UDP exchanges before running the real
+game. On failure it records both transport outcomes, handshake/relay
+counters and bounded dedicated-interface/peer-route diagnostics.
+Upstream game processes do not inherit Battle EX or GitHub credentials;
+game failure diagnostics are bounded and redact the fixture secrets.
+Core policy/guard/discovery/protocol tests, Windows tunnel cross-compile,
+Battle EX Go tests/vet, Windows agent and test cross-compile, and six
+coordinator tests passed locally. Native G3 rerun is required before
+claiming the route candidate fixes the observed problem. No commercial
+game compatibility, production deployment or release is implied.

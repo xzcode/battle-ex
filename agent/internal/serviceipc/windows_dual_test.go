@@ -144,6 +144,33 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	}()
 	status := func() roomnet.Status { mu.Lock(); defer mu.Unlock(); return latest }
 	var localIP, remoteIP string
+	var tcpError, udpError error
+	// Preserve useful diagnostics on failure before closing the SCM pipe.
+	// Only fixture overlay routes and non-secret peer counters are reported.
+	defer func() {
+		if !t.Failed() {
+			return
+		}
+		current := status()
+		t.Logf("network failure: state=%s revision=%d game=%s discovery=%q peers=%d pathUpdates=%d tcp=%v udp=%v",
+			current.State, current.Revision, current.GameID, current.DiscoveryProfile, len(current.Peers), current.PathUpdates, tcpError, udpError)
+		for _, p := range current.Peers {
+			t.Logf("peer mode=%s relay=%t handshake=%s tx=%s rx=%s probeSamples=%d loss=%v",
+				p.Mode, p.RelayConnected, p.HandshakeUnix, p.TxBytes, p.RxBytes, p.ProbeSamples, p.ProbeLossPct)
+		}
+		script := "Get-NetIPAddress -InterfaceAlias battle0 -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object IPAddress,AddressState,PrefixLength,InterfaceIndex | Format-Table -AutoSize | Out-String; " +
+			"Get-NetRoute -InterfaceAlias battle0 -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object DestinationPrefix,NextHop,RouteMetric,InterfaceIndex | Format-Table -AutoSize | Out-String"
+		if net.ParseIP(remoteIP).To4() != nil && net.ParseIP(localIP).To4() != nil {
+			script += "; Find-NetRoute -LocalIPAddress '" + localIP + "' -RemoteIPAddress '" + remoteIP + "' -ErrorAction SilentlyContinue | Select-Object InterfaceIndex,DestinationPrefix,RouteMetric | Format-Table -AutoSize | Out-String"
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		out, _ := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
+		if len(out) > 4096 {
+			out = out[:4096]
+		}
+		t.Logf("fixture adapter and routes: %s", out)
+	}()
 	discoveryProfile := "warcraft3-directed-v1"
 	if mode == "game" {
 		discoveryProfile = ""
@@ -157,6 +184,29 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		return net.ParseIP(localIP).To4() != nil && net.ParseIP(remoteIP).To4() != nil && localIP != remoteIP
 	})
 	t.Log("PASS: real SCM pipe and Wintun overlay address")
+	if mode == "game" {
+		// Explicitly verify the candidate's connected room prefix and that
+		// no discovery codec has been activated for this custom room.
+		waitFor(t, "custom game connected room /24 without discovery", 20*time.Second, func() bool {
+			iface, err := net.InterfaceByName("battle0")
+			if err != nil {
+				return false
+			}
+			addrs, err := iface.Addrs()
+			if err != nil {
+				return false
+			}
+			for _, a := range addrs {
+				ip, prefix, err := net.ParseCIDR(a.String())
+				if err == nil && ip.Equal(net.ParseIP(localIP)) {
+					bits, total := prefix.Mask.Size()
+					return bits == 24 && total == 32 && status().Discovery == nil
+				}
+			}
+			return false
+		})
+		t.Log("PASS: custom room connected /24; discovery remains disabled")
+	}
 	broadcast := net.ParseIP(localIP).To4()
 	broadcast[3] = 255
 	// Disposable VM only; narrow inbound rules, never disable the firewall.
@@ -274,35 +324,44 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	tcpEcho := func() bool {
 		d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(localIP)}, Timeout: 3 * time.Second}
 		c, e := d.Dial("tcp4", net.JoinHostPort(remoteIP, "39120"))
+		tcpError = e
 		if e != nil {
 			return false
 		}
 		defer c.Close()
 		_ = c.SetDeadline(time.Now().Add(3 * time.Second))
 		if _, e = c.Write(marker); e != nil {
+			tcpError = e
 			return false
 		}
 		b := make([]byte, len(marker))
 		_, e = io.ReadFull(c, b)
+		tcpError = e
 		return e == nil && string(b) == string(marker)
 	}
 	udpEcho := func() bool {
 		c, e := net.DialUDP("udp4", &net.UDPAddr{IP: net.ParseIP(localIP)}, &net.UDPAddr{IP: net.ParseIP(remoteIP), Port: 39121})
+		udpError = e
 		if e != nil {
 			return false
 		}
 		defer c.Close()
 		_ = c.SetDeadline(time.Now().Add(2 * time.Second))
 		if _, e = c.Write(marker); e != nil {
+			udpError = e
 			return false
 		}
 		b := make([]byte, 256)
 		n, e := c.Read(b)
+		udpError = e
 		return e == nil && string(b[:n]) == string(marker)
 	}
 	for i := 0; i < 5; i++ {
-		waitFor(t, "native TCP echo", 45*time.Second, tcpEcho)
-		waitFor(t, "native UDP echo", 45*time.Second, udpEcho)
+		tcpOK := poll(45*time.Second, tcpEcho)
+		udpOK := poll(45*time.Second, udpEcho)
+		if !tcpOK || !udpOK {
+			t.Fatalf("native application echo round %d failed: TCP=%t UDP=%t", i+1, tcpOK, udpOK)
+		}
 		time.Sleep(500 * time.Millisecond)
 	}
 	waitFor(t, "authorized WSS relay connected", 30*time.Second, func() bool {

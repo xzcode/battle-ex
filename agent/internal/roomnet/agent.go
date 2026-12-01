@@ -304,6 +304,37 @@ func refreshPaths(ctx context.Context, a *active, s Snapshot, o Options) error {
 	a.pathUpdates++
 	return nil
 }
+
+// configureRoomNetwork uses only the verified snapshot's fixed room /24.
+// A connected Windows unicast subnet is not a discovery profile: the core
+// keeps peer AllowedIPs and its guard at exact /32s, rejects conflicts across
+// the whole subnet, and does not encode broadcasts without explicit policy.
+func configureRoomNetwork(cfg *engine.Config, s Snapshot, platform string) error {
+	discovery := s.DiscoveryProfile != "" && (platform == "windows" || platform == "linux")
+	if !discovery && platform != "windows" {
+		return nil
+	}
+	local, e := netip.ParseAddr(s.LocalIP)
+	if e != nil || !local.Is4() || local.As4()[3] == 0 || local.As4()[3] == 255 ||
+		!netip.MustParsePrefix("10.128.0.0/10").Contains(local) {
+		return ErrInvalidSnapshot
+	}
+	network := netip.PrefixFrom(local, 24).Masked()
+	if !discovery {
+		cfg.WindowsRoomCIDR = network.String()
+		return nil
+	}
+	if s.GameID != "warcraft3" || s.DiscoveryProfile != "warcraft3-directed-v1" {
+		return ErrInvalidSnapshot
+	}
+	b := local.As4()
+	b[3] = 255
+	cfg.NetworkCIDR = network.String()
+	// Only a fixed reviewed profile, never arbitrary server-supplied routes or ports.
+	cfg.Discovery = protocol.DiscoveryPolicy{Rules: []protocol.DiscoveryRule{{Destination: netip.AddrFrom4(b).String(), Port: 6112}}}
+	return nil
+}
+
 func start(ctx context.Context, s Snapshot, o Options) (*active, error) {
 	dir, e := os.MkdirTemp(o.StateDir, "run-")
 	if e != nil {
@@ -331,17 +362,8 @@ func start(ctx context.Context, s Snapshot, o Options) (*active, error) {
 	}
 	cfg := engine.Config{Interface: iface, IP: s.LocalIP, ListenPort: port, WGKeyFile: filepath.Join(o.StateDir, "wireguard.key"), IdentityKeyFile: filepath.Join(o.StateDir, "identity.key"), StatusFile: filepath.Join(dir, "status.json")}
 	cfg.ProtectHosts = o.ProtectHosts
-	if s.DiscoveryProfile != "" && (runtime.GOOS == "windows" || runtime.GOOS == "linux") {
-		local, e := netip.ParseAddr(s.LocalIP)
-		if e != nil || !local.Is4() {
-			return nil, ErrInvalidSnapshot
-		}
-		network := netip.PrefixFrom(local, 24).Masked()
-		b := local.As4()
-		b[3] = 255
-		cfg.NetworkCIDR = network.String()
-		// Only a fixed reviewed profile, never arbitrary server-supplied routes or ports.
-		cfg.Discovery = protocol.DiscoveryPolicy{Rules: []protocol.DiscoveryRule{{Destination: netip.AddrFrom4(b).String(), Port: 6112}}}
+	if e = configureRoomNetwork(&cfg, s, runtime.GOOS); e != nil {
+		return nil, e
 	}
 	cfg.Peers, e = makePaths(dir, s, o)
 	if e != nil {
