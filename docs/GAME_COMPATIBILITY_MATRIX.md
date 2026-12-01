@@ -457,3 +457,49 @@ errors, so future failures distinguish authorization expiration from
 engine or HTTP failures. No signed snapshot expiration, verification,
 or fail-closed behavior was relaxed. Local tests and native Windows
 cross-compilation do not establish the new CI outcomes.
+
+## G4 fourth native attempt (2026-12-01)
+
+[Run 46597010968](https://github.com/xzcode/battle-ex/actions/runs/46597010968),
+commit 9e0a2bb1d07488c015da5f01ce6f43d78eecd1e9:
+all twelve relay, ICE, game and game-ICE jobs passed. The live game
+completed seven messages without reconnecting, including 121.7 seconds
+of coordinator-observed WSS fallback. The three HLDS jobs failed.
+All five recorded runtime libraries were already present in Valve's
+server depot; no additional DLL was copied. Both the same-address
+UDP 27015 echo and three cross-Windows echoes on the exact game port
+passed. Stock HLDS bound its intended listener on loopback and overlay,
+but neither returned an A2S datagram. The remote peer retained running,
+authorized WSS state until the failure. The engine log ultimately
+recorded a real Round_Start event: map/round activation was not absent.
+The post-map diagnostic also logged "exec bex: not a .cfg or .rc file",
+showing that the old hyphenated startup cfg argument was truncated.
+The host's later authorization expiry occurred after its counterpart
+failed and the coordinator terminated; that expiry is expected fail-
+closed behavior, not the cause of the earlier remote A2S timeout.
+
+The fifth candidate removes -nomaster from the stock HLDS startup
+arguments while preserving sv_lan 1 before map activation and in
+server.cfg, exact signed overlay binding, the private room, and the
+scoped firewall rule. It does not enable an Internet game server.
+Reference: https://github.com/rehlds/ReHLDS/issues/688 reports that
+the master-disable switch can also suppress server information queries.
+This is comparative evidence, not proof of the behavior of this exact
+Valve binary. The documented LAN-only setting remains:
+https://help.steampowered.com/en/faqs/view/58CB-73CB-1709-6182 .
+The actual game engine and installed depot are unchanged. Alphanumeric
+fixture hostnames and a simple bexpostmap.cfg filename avoid the
+observed command-line parsing problem, and the console diagnostic
+queries sv_lan and status. Three real remote INFO/PLAYER exchanges
+and the independent local diagnostics remain required or explicitly
+reported OPEN, as before. No official client gameplay is claimed.
+
+A terminal peer failure now makes all subsequent authenticated barriers
+return failed=true and rejects late success reports. The coordinator
+retains the fixture for at most 18 seconds so the other peer can
+receive the failure and terminate instead of waiting for its entire
+120-second barrier deadline. This bounded failure drain does not relax
+signed authorization or convert failure to success. Twelve coordinator
+unit tests (including an actual loopback HTTP failure exchange), Go
+test/vet, LAN startup argument checks and Windows x64 test compilation
+passed locally. The new native result remains pending.

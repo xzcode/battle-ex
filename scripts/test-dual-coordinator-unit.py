@@ -231,5 +231,33 @@ class HLDSGateTests(unittest.TestCase):
         self.assertEqual(coordinator.HLDS_PHASES, ("hlds-port-ready","hlds-port-echo","hlds-ready","hlds-query-1","hlds-query-2","hlds-query-3","hlds-local-diagnostic"))
 
 
+class FailedPeerBarrierTests(unittest.TestCase):
+    def test_authenticated_failed_peer_stops_later_barriers(self):
+        import threading
+        import urllib.error
+        with patch.object(coordinator, "accounts", {"a":{"token":"fixture-a"},"b":{"token":"fixture-b"}}), \
+             patch.object(coordinator, "barriers", {"left":{"a","b"}}), \
+             patch.object(coordinator, "results", {}), \
+             patch.object(coordinator, "failed_peers", set()):
+            server = coordinator.http.server.ThreadingHTTPServer(("127.0.0.1",0),coordinator.Control)
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:
+                origin="http://127.0.0.1:"+str(server.server_address[1])
+                result=coordinator.http_json(origin,"/ci/result","POST",{"role":"a","ok":False},token="fixture-a")
+                self.assertEqual(result,{"recorded":True})
+                response=coordinator.http_json(origin,"/ci/barrier","POST",{"role":"b","phase":"left"},token="fixture-b")
+                self.assertEqual(response,{"ready":False,"failed":True})
+                with self.assertRaises(urllib.error.HTTPError) as err:
+                    coordinator.http_json(origin,"/ci/result","POST",{"role":"b","ok":True},token="fixture-b")
+                self.assertEqual(err.exception.code,409)
+                self.assertEqual(coordinator.http_json(origin,"/ci/result","POST",{"role":"b","ok":False},token="fixture-b"),{"recorded":True})
+                self.assertEqual(coordinator.failed_peers,{"a","b"})
+                self.assertEqual(coordinator.results,{})
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
+
 if __name__ == "__main__":
     unittest.main()

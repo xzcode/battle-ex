@@ -11,6 +11,42 @@ import (
 )
 
 const hldsQueryRounds = 3
+const hldsPostMapConfig = "bexpostmap.cfg"
+
+// GoldSrc parses '-' and '+' as command-line command separators. Keep
+// startup values plain alphanumerics and use the normal LAN-only mode.
+// -nomaster is intentionally omitted: it may also suppress server queries.
+// sv_lan 1 is set before map activation and again in server.cfg.
+func hldsLaunchArgs(exe, ip, name string) []string {
+	return []string{exe, "-console", "-condebug", "-game", "cstrike",
+		"-ip", ip, "-port", "27015",
+		"+ip", ip, "+port", "27015", "+sv_lan", "1",
+		"+maxplayers", "4", "+hostname", name, "+map", "de_dust2",
+		"+exec", hldsPostMapConfig}
+}
+
+func TestHLDSLANStartupArguments(t *testing.T) {
+	args := hldsLaunchArgs("hlds.exe", "10.160.0.1", "BattleEXCS16fixture")
+	find := func(k string) int {
+		for i, a := range args {
+			if a == k {
+				return i
+			}
+		}
+		return -1
+	}
+	for _, k := range []string{"-nomaster", "-insecure", "-master"} {
+		if find(k) >= 0 {
+			t.Fatalf("unexpected startup switch %s", k)
+		}
+	}
+	lan, load, diagnostic := find("+sv_lan"), find("+map"), find("+exec")
+	if lan < 0 || load < 0 || diagnostic < 0 || lan >= load || diagnostic <= load || args[lan+1] != "1" ||
+		args[load+1] != "de_dust2" || args[diagnostic+1] != hldsPostMapConfig ||
+		args[find("-ip")+1] != "10.160.0.1" || args[find("+ip")+1] != "10.160.0.1" {
+		t.Fatalf("invalid LAN-only startup argument order: %v", args)
+	}
+}
 
 // Keep the role-specific measurements separate. Zero local successes
 // must never be rewritten into remote success (or vice versa).

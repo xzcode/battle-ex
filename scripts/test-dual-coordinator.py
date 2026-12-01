@@ -383,6 +383,10 @@ class Control(http.server.BaseHTTPRequestHandler):
                     phase = body.get("phase")
                     if phase not in PHASES:
                         return self.send_json(400, {})
+                    # A failed peer must not trigger subsequent fixture
+                    # process transitions or leave the other waiting.
+                    if failed_peers:
+                        return self.send_json(200, {"ready": False, "failed": True})
                     if phase != PHASES[0] and barriers.get(PHASES[PHASES.index(phase)-1], set()) != set(ROLES):
                         return self.send_json(409, {})
                     reached = barriers.setdefault(phase, set()) | {role}
@@ -402,7 +406,7 @@ class Control(http.server.BaseHTTPRequestHandler):
                     if body.get("ok") is False:
                         failed_peers.add(role)
                         return self.send_json(200, {"recorded": True})
-                    if body.get("ok") is not True or role not in barriers.get("left", set()):
+                    if failed_peers or body.get("ok") is not True or role not in barriers.get("left", set()):
                         return self.send_json(409, {})
                     # Store only boolean evidence and count; no caller-controlled text.
                     report = body.get("evidence")
@@ -569,6 +573,19 @@ def main():
             with lock:
                 return set(results) == set(ROLES) or bool(failed_peers)
         wait_for("both independent Windows peers", 780, both)
+        # A failure is terminal, but give the remaining native peer a
+        # bounded opportunity to receive failed=true, stop its game,
+        # and report its own cleanup. Do not keep a failed fixture alive
+        # for its full barrier timeout, or report it as successful.
+        with lock:
+            failed = bool(failed_peers)
+        if failed:
+            deadline = time.monotonic() + 18
+            while time.monotonic() < deadline and not stopped.is_set():
+                with lock:
+                    if set(failed_peers) | set(results) == set(ROLES):
+                        break
+                time.sleep(0.25)
         with lock:
             evidence = {"run":run_id,"attempt":attempt,"sha":sha,"mode":MODE,"peers":dict(results),
                         "failedPeers":sorted(failed_peers),

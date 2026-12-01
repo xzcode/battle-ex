@@ -31,10 +31,9 @@ type hldsProcess struct {
 
 func startHLDSConsole(root, localIP, name string) (*hldsProcess, error) {
 	exe := filepath.Join(root, "hlds.exe")
-	args := []string{exe, "-console", "-condebug", "-game", "cstrike",
-		"-ip", localIP, "-port", "27015", "-nomaster",
-		"+ip", localIP, "+port", "27015", "+sv_lan", "1",
-		"+maxplayers", "4", "+hostname", name, "+map", "de_dust2", "+exec", "bex-ci-postmap.cfg"}
+	// Retain exact private binding and sv_lan 1, without -nomaster:
+	// GoldSrc's master-disable switch can also disable query responses.
+	args := hldsLaunchArgs(exe, localIP, name)
 	for i, arg := range args {
 		args[i] = syscall.EscapeArg(arg)
 	}
@@ -203,7 +202,7 @@ func writeHLDSConfig(root, name, marker string) error {
 	if err := os.WriteFile(filepath.Join(root, "cstrike", "server.cfg"), []byte(config), 0600); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(root, "cstrike", "bex-ci-postmap.cfg"), []byte("echo "+marker+"\nstatus\n"), 0600)
+	return os.WriteFile(filepath.Join(root, "cstrike", hldsPostMapConfig), []byte("echo "+marker+"\nsv_lan\nstatus\n"), 0600)
 }
 
 // Run the same stock engine against loopback, then stop it before
@@ -211,8 +210,8 @@ func writeHLDSConfig(root, name, marker string) error {
 // GoldSrc, so failure here is diagnostic, never a remote acceptance.
 func hldsLoopbackBaseline(t *testing.T, root, nonce string) bool {
 	t.Helper()
-	name := "BEX-loopback-" + nonce[:12]
-	marker := "BEX-HLDS-LOOPBACK-" + nonce
+	name := "BEXLoopback" + nonce[:12]
+	marker := "BEXHLDSLOOPBACK" + nonce
 	if err := writeHLDSConfig(root, name, marker); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +227,7 @@ func hldsLoopbackBaseline(t *testing.T, root, nonce string) bool {
 	}()
 	state := "missing"
 	var last error
-	for deadline := time.Now().Add(18 * time.Second); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(25 * time.Second); time.Now().Before(deadline); {
 		if err := proc.alive(); err != nil {
 			last = err
 			break
@@ -319,7 +318,7 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 	if net.ParseIP(localIP).To4() == nil || net.ParseIP(remoteIP).To4() == nil || len(nonce) != 32 {
 		t.Fatal("invalid signed room addresses or fixture nonce")
 	}
-	name := "BattleEX-CS16-" + nonce[:16]
+	name := "BattleEXCS16" + nonce[:16]
 	var process *hldsProcess
 	var result hldsFixtureResult
 	if role == "a" {
@@ -353,7 +352,7 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 		result.PortEcho = true
 		baseline := hldsLoopbackBaseline(t, root, nonce)
 		result.LoopbackA2S = &baseline
-		marker := "BEX-HLDS-OVERLAY-" + nonce
+		marker := "BEXHLDSOVERLAY" + nonce
 		if err := writeHLDSConfig(root, name, marker); err != nil {
 			t.Fatal(err)
 		}
