@@ -74,7 +74,7 @@ Battle EX 是面向 PC 局域网游戏的自托管联机对战平台。首版以
 
 ## Game compatibility
 
-See the [dual Windows peer and game compatibility matrix](docs/GAME_COMPATIBILITY_MATRIX.md). Native TCP/UDP acceptance and real commercial-game acceptance remain separate gates.
+See the [dual Windows peer and game compatibility matrix](docs/GAME_COMPATIBILITY_MATRIX.md). Two independent Windows runners have passed native TCP/UDP, forced WSS, direct ICE, directed broadcast, actual Teeworlds game sessions, and an initial two-minute live-game failover gate. Official CS 1.6 HLDS build 15961496 has passed three remote and three host-local A2S query rounds over the overlay ([CI evidence](https://github.com/xzcode/battle-ex/actions/runs/46598990926/job/142475135359)). Full licensed CS 1.6 client gameplay, Warcraft III Legacy LAN gameplay, Red Alert 2 / Yuri's Revenge gameplay, intermittent failover reliability and longer-duration soak remain open. No commercial-client compatibility or stable release is certified.
 
 ## Windows CI and development artifacts
 

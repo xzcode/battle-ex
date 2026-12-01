@@ -39,12 +39,12 @@ database, domain, GitHub PAT or repository secrets.
 | Native TCP and UDP via forced WSS relay | Passed: run 46363908338 |
 | Directed broadcast receive on two Windows peers | Passed in both directions: run 46363908338 |
 | Actual two-Windows direct ICE/NAT | Passed: run 46382039700 |
-| Warcraft III LAN discover/join/gameplay | Open; exact lawful game binaries and interactive test |
+| Warcraft III LAN discover/join/gameplay | Open; target official Legacy TFT 1.29.2 (build 9232), with licensed clients |
 | Red Alert 2 LAN/IPX/edition compatibility | Open |
-| CS 1.6 dedicated server / A2S query | G4 official HLDS fixture implemented; native CI pending |
+| CS 1.6 dedicated server / A2S query | Passed: official HLDS, 3 remote and 3 host-local rounds, run 46598990926 |
 | CS 1.6 licensed Windows client join/gameplay | Open; legitimate client entitlement required |
 | Open-source game's real LAN multiplayer | Passed: Teeworlds, run 46559200575 |
-| Live game direct-to-relay failover / short soak | Passed: Teeworlds, 122 seconds, run 46562829604 |
+| Live game direct-to-relay failover / short soak | Passed: Teeworlds, 122.0s and 121.7s, runs 46562829604 and 46597010968; intermittent failure remains under investigation |
 | Commercial game result/anti-cheat certification | Open |
 
 No licensed commercial game clients are downloaded or distributed by
@@ -503,3 +503,72 @@ signed authorization or convert failure to success. Twelve coordinator
 unit tests (including an actual loopback HTTP failure exchange), Go
 test/vet, LAN startup argument checks and Windows x64 test compilation
 passed locally. The new native result remains pending.
+
+## G4 fifth native attempt: dedicated-server acceptance passed (2026-12-01)
+
+[Run 46598990926](https://github.com/xzcode/battle-ex/actions/runs/46598990926),
+commit e96b6a61392dd1a0b4a007e18c712db3ab031fee, passed all three HLDS
+jobs. Valve SteamCMD anonymously installed app 90/cstrike, build
+15961496, and all recorded runtime DLLs came from the server depot.
+The actual native Windows server owned exactly the signed overlay
+listener on UDP 27015, and the post-map console marker was observed.
+Both peers passed the same-port UDP baseline. The independent Windows
+peer then received three complete A2S_INFO/A2S_PLAYER responses from
+the real stock HLDS server, protocol 48, Source response format,
+de_dust2, cstrike. The host received three complete self-query
+responses on its overlay IP. Both peers withdrew room membership
+and removed their virtual IPs. The separate 127.0.0.1 HLDS query
+diagnostic remained OPEN (exact listener, post-map marker observed,
+no response); this is not the same as the passing overlay self-query.
+
+Evidence: [host](https://github.com/xzcode/battle-ex/actions/runs/46598990926/job/142475135373),
+[remote peer](https://github.com/xzcode/battle-ex/actions/runs/46598990926/job/142475135589),
+[coordinator](https://github.com/xzcode/battle-ex/actions/runs/46598990926/job/142475135359).
+Removing -nomaster and correcting GoldSrc's command-line parsing
+together resolved the observed overlay A2S failure in this run.
+The two changes were not independently A/B tested, so the exact
+causality of each is not established. The native binaries and signed
+room network implementation were not replaced. This proves actual
+CS 1.6 dedicated-server startup and server-browser query access over
+forced WSS, not the licensed client joining, gameplay synchronization,
+LAN broadcast discovery, anti-cheat, or P2P game continuity.
+
+## G5 and G6: licensed client acceptance prerequisites
+
+G5 targets the publisher-supported Warcraft III Legacy TFT 1.29
+client, with the official 1.29.2 build 9232 as an explicitly
+documented starting candidate. Blizzard made Legacy available to
+Warcraft III owners on April 29, 2026, and documented the 1.29.2
+update on May 8, 2026:
+https://us.forums.blizzard.com/en/warcraft3/t/warcraft-iii-legacy-the-frozen-throne-129-now-available/38037 .
+Blizzard's September 12, 2026 Reforged 3.0.0 notes say that LAN was
+removed from Reforged in favor of the classic client:
+https://us.forums.blizzard.com/en/warcraft3/t/warcraft-iii-reforged-forsaken-kingdom-patch-notes/38400/1 .
+Therefore current Reforged is not the LAN acceptance target.
+
+Use two independently authorized Windows installations obtained through
+the publisher's Battle.net app. Record actual executable version and
+SHA-256, map identity, room profile and network path. Start a real
+Legacy LAN lobby on host A; verify that B sees the intended game in
+the real LAN browser, joins, loads the same map, and exchanges real
+player commands in a match. Observe native game state for at least
+two minutes; confirm a direct-path run and a forced-relay run
+separately. Record unexpected disconnects and leave/route cleanup.
+Only perform an in-game failover trial once both base paths pass.
+Existing Warcraft-style UDP discovery evidence is a prerequisite,
+not a substitute for these observations.
+
+G6 must identify Red Alert 2 and Yuri's Revenge separately. Use
+legitimately acquired matching editions on both Windows machines.
+Record original game version and actual supported network transport,
+rather than assume the original IPX-based LAN and modern IP
+adaptations are interchangeable. Do not introduce unofficial
+executable replacements or claim L2/IPX compatibility from L3 UDP
+tests. A real lobby, join, matching map, synchronized player commands,
+stable match and room cleanup are required before certification.
+
+Neither licensed client installation is currently available to the
+ephemeral runner fixture. Do not store publisher credentials,
+product keys or proprietary game files in this repository or public
+CI artifacts. G5/G6 remain OPEN. A free engine or single-player demo
+does not establish retail game multiplayer compatibility.
