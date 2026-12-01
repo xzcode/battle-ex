@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"net/netip"
 	"strings"
 	"testing"
@@ -54,23 +55,78 @@ func ra1SpawnConfig(role, localIP, remoteIP, nonce string, mapBytes []byte) (str
 		name, color, side, ra1Port, mapHash, gameID, seed, host, host, other, otherColor, otherSide, remote, ra1Port), nil
 }
 
-// CIDR complement of the authorized remote IPv4. Scope firewall blocks
-// to the reviewed executable, never to the whole runner.
+// Windows Firewall's address filter accepts IP ranges, not arbitrary
+// combinations of CIDR prefixes with the unspecified IPv6 ::/0.
+// Use a closed interval on either side of the signed IPv4 peer, and
+// a separate IPv6 interval. Unspecified addresses are not usable
+// remote endpoints. No other valid remote address is omitted.
 func ra1OutsidePeer(peer string) ([]string, error) {
 	a, err := netip.ParseAddr(peer)
-	if err != nil || !a.Is4() {
-		return nil, fmt.Errorf("invalid IPv4 peer")
+	if err != nil || !a.Is4() || !a.IsPrivate() {
+		return nil, fmt.Errorf("invalid private IPv4 peer")
 	}
-	bits := binary.BigEndian.Uint32(a.AsSlice())
-	out := make([]string, 0, 33)
-	for n := 1; n <= 32; n++ {
-		flip := uint32(1) << uint(32-n)
-		v := (bits ^ flip) & (^uint32(0) << uint(32-n))
-		var b [4]byte
-		binary.BigEndian.PutUint32(b[:], v)
-		out = append(out, netip.PrefixFrom(netip.AddrFrom4(b), n).String())
+	return []string{
+		"0.0.0.1-" + a.Prev().String(),
+		a.Next().String() + "-255.255.255.255",
+		"::1-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+	}, nil
+}
+
+// Compare address intervals rather than relying on Windows' textual
+// representation. IPv4 /32 and /128 forms can be canonicalized by
+// the underlying provider to a single address.
+func ra1AddressInterval(value string) (first, last netip.Addr, err error) {
+	if lo, hi, ok := strings.Cut(value, "-"); ok {
+		first, err = netip.ParseAddr(strings.TrimSpace(lo))
+		if err != nil {
+			return
+		}
+		last, err = netip.ParseAddr(strings.TrimSpace(hi))
+		if err != nil {
+			return
+		}
+		if first.BitLen() != last.BitLen() || first.Compare(last) > 0 {
+			err = fmt.Errorf("invalid address interval")
+		}
+		return
 	}
-	return append(out, "::/0"), nil
+	if addr, e := netip.ParseAddr(strings.TrimSpace(value)); e == nil {
+		return addr, addr, nil
+	}
+	// Windows often serializes exact addresses as /32 or /128.
+	// Also accept equivalent CIDRs (including IPv4 dotted masks).
+	addr, mask, ok := strings.Cut(strings.TrimSpace(value), "/")
+	if !ok {
+		return first, last, fmt.Errorf("invalid firewall address")
+	}
+	if m, e := netip.ParseAddr(mask); e == nil && m.Is4() {
+		ones, bits := net.IPMask(m.AsSlice()).Size()
+		if bits != 32 {
+			return first, last, fmt.Errorf("invalid firewall netmask")
+		}
+		value = fmt.Sprintf("%s/%d", addr, ones)
+	}
+	prefix, e := netip.ParsePrefix(value)
+	if e != nil {
+		return first, last, e
+	}
+	prefix = prefix.Masked()
+	first = prefix.Addr()
+	raw := first.AsSlice()
+	for bit := prefix.Bits(); bit < first.BitLen(); bit++ {
+		raw[bit/8] |= 1 << uint(7-bit%8)
+	}
+	last, ok = netip.AddrFromSlice(raw)
+	if !ok {
+		err = fmt.Errorf("invalid address range")
+	}
+	return
+}
+
+func ra1EquivalentAddressFilter(actual, expected string) bool {
+	a, b, e := ra1AddressInterval(actual)
+	c, d, f := ra1AddressInterval(expected)
+	return e == nil && f == nil && a == c && b == d
 }
 
 type ra1Window struct {
@@ -122,15 +178,48 @@ func TestRA1SpawnAndGuard(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	for _, ip := range []string{"10.160.1.1", "10.160.1.2", "10.160.1.3", "127.0.0.1", "8.8.8.8", "::1", "2001:db8::1"} {
+	if len(outside) != 3 {
+		t.Fatal("unexpected firewall interval count")
+	}
+	for _, ip := range []string{"0.0.0.1", "10.160.1.1", "10.160.1.2", "10.160.1.3", "127.0.0.1", "8.8.8.8", "224.0.0.1", "255.255.255.255", "::1", "2001:db8::1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"} {
+		a := netip.MustParseAddr(ip)
 		hit := false
 		for _, p := range outside {
-			if netip.MustParsePrefix(p).Contains(netip.MustParseAddr(ip)) {
+			first, last, err := ra1AddressInterval(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a.BitLen() == first.BitLen() && first.Compare(a) <= 0 && last.Compare(a) >= 0 {
 				hit = true
 			}
 		}
 		if hit == (ip == "10.160.1.2") {
 			t.Fatalf("bad peer guard for %s", ip)
+		}
+	}
+	for _, invalid := range []string{"0.0.0.0", "1.2.3.4", "::1", "255.255.255.255"} {
+		if _, err := ra1OutsidePeer(invalid); err == nil {
+			t.Fatalf("invalid peer accepted: %s", invalid)
+		}
+	}
+}
+
+func TestRA1FirewallAddressReadback(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"10.160.1.2/32", "10.160.1.2"},
+		{"10.160.1.2/255.255.255.255", "10.160.1.2"},
+		{"10.160.1.0/255.255.255.0", "10.160.1.0-10.160.1.255"},
+		{"2001:db8::/126", "2001:db8::-2001:db8::3"},
+		{"0.0.0.1-10.160.1.1", "0.0.0.1-10.160.1.1"},
+		{"::1-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "::1-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"},
+	} {
+		if !ra1EquivalentAddressFilter(pair[0], pair[1]) {
+			t.Fatalf("equivalent filter rejected: %v", pair)
+		}
+	}
+	for _, pair := range [][2]string{{"Any", "10.160.1.2"}, {"10.160.1.0/24", "10.160.1.2"}, {"10.160.1.3-10.160.1.1", "10.160.1.2"}, {"::/0", "10.160.1.2"}} {
+		if ra1EquivalentAddressFilter(pair[0], pair[1]) {
+			t.Fatalf("invalid or broadened filter accepted: %v", pair)
 		}
 	}
 }

@@ -644,3 +644,43 @@ extracted components; all matched after correction. The second
 native run retains every package/component checksum and now reports
 expected and actual hashes on mismatch. No game binary or asset was
 modified, repackaged, or committed.
+
+## G6A second native attempt (2026-12-01)
+
+[Run 46673108002](https://github.com/xzcode/battle-ex/actions/runs/46673108002),
+commit 7e5901a48fce7c52be9a25afc32ff009046112a1, passed the pinned
+freeware package, extractor and all seven game-component hash checks on
+both Windows runners. Both signed private-room peers installed the
+actual SCM/Wintun network service, verified the connected /24, bound
+their authorized addresses and passed five native TCP and UDP round
+trips through forced WSS. The game-specific New-NetFirewallRule
+operation then returned HRESULT 0x80070057 (invalid address prefixes)
+on both machines, before any RA1 executable was launched. The
+subsequent cleanup also reported an error when no rules existed.
+The coordinator correctly recorded both failures. Both runner game
+installation cleanup steps completed; no real RA1 match is certified.
+
+The third candidate keeps the same pinned original-engine package,
+private room, UDP port, actual recording-progress and timed traffic
+gates. It replaces the rejected mixed IPv4/IPv6 CIDR complement
+(including ::/0) with two explicit IPv4 intervals on either side of
+the authorized private peer and one separate IPv6 interval. Unspecified
+addresses are not usable remote endpoints. The exact rejected prefix
+was not isolated in the earlier run. Microsoft documents address
+ranges as valid inputs:
+https://learn.microsoft.com/en-us/powershell/module/netsecurity/new-netfirewallrule?view=windowsserver2025-ps .
+Each program-specific block rule is created and verified individually
+in the effective ActiveStore. The fixture additionally requires
+enabled firewall profiles and scoped inbound/outbound UDP allow rules
+for the signed peer, local overlay address, battle0 interface, and
+port 1234. Its readback checks effective rule direction, action,
+enabled state, executable and remote address interval, accepting
+equivalent Windows canonical subnet/address notation. No system-wide
+firewall disabling or public network permission is added. Partial
+setup cleanup removes only the fixture's own named rule group and
+is safe if no rule was created. The launch remains gated on successful
+firewall preflight. Actual Windows acceptance of the new intervals
+requires the third native run.
+
+Local Go Test/Go Vet, address-boundary and filter-equivalence tests,
+13 coordinator tests, and Windows x64 test compilation passed.

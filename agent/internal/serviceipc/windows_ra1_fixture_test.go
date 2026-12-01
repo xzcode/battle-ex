@@ -83,21 +83,39 @@ func runRA1Fixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier 
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Deny all non-peer IPv4 and all IPv6 traffic for this game executable.
-	// This permits the known freeware game to run entirely privately.
-	// The CnCNet client/updater is never launched.
-	rule := "BattleEX RA1 " + role
+	// Program-scoped deny rules keep the legacy engine off public
+	// networks. Create and read back each address range independently.
+	// The earlier mixed IPv4/IPv6 prefix list was rejected by NetSecurity.
+	group := "BattleEX RA1 " + role
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-	addresses := make([]string, 0, len(outside))
-	for _, p := range outside {
-		addresses = append(addresses, quote(p))
-	}
 	defer func() {
-		ra1PS(t, "Get-NetFirewallRule -Group "+quote(rule)+" -ErrorAction SilentlyContinue | Remove-NetFirewallRule")
+		// Missing rules are normal if setup failed partway. Never use a
+		// wildcard or remove another program's firewall configuration.
+		ra1PS(t, "$rules=@(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object {$_.Group -eq "+quote(group)+"}); if($rules.Count -gt 0){$rules | Remove-NetFirewallRule -ErrorAction Stop}")
 	}()
-	ra1PS(t, "New-NetFirewallRule -DisplayName "+quote(rule+" inbound block")+" -Group "+quote(rule)+" -Direction Inbound -Action Block -Program "+quote(exe)+" -RemoteAddress @("+strings.Join(addresses, ",")+") -Profile Any | Out-Null; "+
-		"New-NetFirewallRule -DisplayName "+quote(rule+" outbound block")+" -Group "+quote(rule)+" -Direction Outbound -Action Block -Program "+quote(exe)+" -RemoteAddress @("+strings.Join(addresses, ",")+") -Profile Any | Out-Null; "+
-		"New-NetFirewallRule -DisplayName "+quote(rule+" game UDP")+" -Group "+quote(rule)+" -Direction Inbound -Action Allow -Program "+quote(exe)+" -Protocol UDP -LocalPort 1234 -RemotePort 1234 -LocalAddress "+quote(localIP)+" -RemoteAddress "+quote(remoteIP)+" -Profile Any | Out-Null")
+	ra1PS(t, "if(@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object {$_.Enabled -ne 'True'}).Count -ne 0){throw 'RA1 requires enabled Windows firewall profiles'}")
+	addRule := func(name, direction, action, remote, extra string) {
+		t.Helper()
+		id := "BattleEXRA1-" + role + "-" + name
+		base := "New-NetFirewallRule -Name " + quote(id) + " -DisplayName " + quote(id) + " -Group " + quote(group) + " -PolicyStore PersistentStore -Enabled True -Direction " + direction + " -Action " + action + " -Program " + quote(exe) + " -RemoteAddress " + quote(remote) + " -Profile Any"
+		// Check the effective rule, rather than just a successful write.
+		// Limit diagnostic output to the fixture's own rule/address.
+		check := "$r=Get-NetFirewallRule -Name " + quote(id) + " -PolicyStore ActiveStore -ErrorAction Stop; if($r.Enabled -ne 'True' -or $r.Direction -ne " + quote(direction) + " -or $r.Action -ne " + quote(action) + "){throw 'unexpected effective firewall rule'}; $app=Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $r; if($app.Program -ne " + quote(exe) + "){throw 'unexpected firewall program scope'}; $addresses=@((Get-NetFirewallAddressFilter -AssociatedNetFirewallRule $r).RemoteAddress); if($addresses.Count -ne 1){throw 'unexpected firewall address count'}; $addresses[0]"
+		t.Logf("RA1 firewall preflight: %s %s range=%s", direction, action, remote)
+		actual := ra1PS(t, base+extra+" | Out-Null; "+check)
+		if !ra1EquivalentAddressFilter(actual, remote) {
+			t.Fatalf("effective RA1 firewall address mismatch: %s wanted=%s actual=%q", id, remote, actual)
+		}
+	}
+	for _, direction := range []string{"Inbound", "Outbound"} {
+		for i, remote := range outside {
+			addRule(fmt.Sprintf("%s-block-%d", strings.ToLower(direction), i), direction, "Block", remote, "")
+		}
+	}
+	addRule("game-udp-in", "Inbound", "Allow", remoteIP, " -Protocol UDP -LocalPort 1234 -RemotePort 1234 -LocalAddress "+quote(localIP)+" -InterfaceAlias 'battle0'")
+	addRule("game-udp-out", "Outbound", "Allow", remoteIP, " -Protocol UDP -LocalPort 1234 -RemotePort 1234 -LocalAddress "+quote(localIP)+" -InterfaceAlias 'battle0'")
+	t.Log("PASS: game-specific firewall ranges installed and effective; only signed peer address permitted")
+
 	barrier("ra1-ready")
 	output, err := os.Create(filepath.Join(t.TempDir(), "ra1-process.log"))
 	if err != nil {
