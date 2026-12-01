@@ -717,3 +717,55 @@ filter installation and game execution remain unverified until CI.
 Local Go test/vet, Windows x64 test compilation and Windows vet, and
 13 coordinator tests passed. All original game progress and cleanup
 gates remain unchanged.
+
+## G6A fourth native attempt, retry and fifth candidate
+
+The first attempt of
+[run 46679039701](https://github.com/xzcode/battle-ex/actions/runs/46679039701)
+was blocked by three bounded temporary HTTPS tunnel startup failures.
+Attempt 2 reached the actual native network and game-firewall preflight:
+both Windows runners verified all game components, native SCM/Wintun,
+five TCP/UDP round trips, and all six scoped IPv4 firewall rules.
+Runner A successfully installed its IPv6 filters; runner B failed
+inside the test-only github.com/tailscale/wf library with Go 1.26.11
+runtime fatal error "bulkBarrierPreWrite: unaligned arguments" in
+toFilter0/AddRule. A subsequently timed out at the ra1-ready barrier.
+No original RA1 engine was launched. Both temporary installations were
+removed by the existing cleanup step. Native match acceptance remains
+OPEN; the failure does not establish a game-engine or overlay defect.
+
+The fifth candidate removes the wf module and its extra dependencies,
+restoring the pre-WFP Go manifests. The test directly calls the
+documented native Windows WFP user-mode API in fwpuclnt.dll using
+aligned x64 ABI objects, with the 16-byte FWPM_FILTER0 context union
+and compile-time size/offset checks. It obtains the exact game
+application ID with FwpmGetAppIdFromFileName0, opens a dynamic
+session, creates the fixture sublayer, installs two app-scoped
+IPv6 ALE deny-only rules, and reads both back by key, validating
+layer, sublayer, block action, flags, condition and application
+blob. No new permit filters or machine-wide configuration are
+introduced. The existing proven IPv4 policy is unchanged.
+
+Before publishing the peer key, each RA1 runner must now complete
+four actual native filter creation/readback/close cycles with GC
+between cycles, and independently confirm that closing the dynamic
+session removed each filter. This preflight does not require a
+temporary public tunnel. Failures publish the same unavailable
+setup marker, rather than allowing the coordinator to assume the
+peer is ready. The RA1 outer Python runner reports terminal native
+test failure to the authenticated coordinator even if a Go runtime
+crash bypasses its deferred cleanup. An always-run step also stops
+only the exact disposable game executable, checks and removes only
+its own named IPv4 firewall group, and deletes the temporary game
+installation. The full native match still requires both actual
+game processes and the unchanged 60-second recording/traffic
+acceptance. Local Go tests/vet, Windows x64 compilation including
+ABI assertions, Windows vet, Python compilation and 13 coordinator
+tests passed. The native WFP cycles and game execution still need
+the fifth CI run.
+
+API references:
+https://learn.microsoft.com/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_filter0
+https://learn.microsoft.com/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_session0
+https://learn.microsoft.com/windows/win32/api/fwpmu/nf-fwpmu-fwpmengineopen0
+https://learn.microsoft.com/windows/win32/api/fwpmu/nf-fwpmu-fwpmfiltergetbykey0

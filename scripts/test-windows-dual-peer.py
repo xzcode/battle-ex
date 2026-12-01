@@ -101,6 +101,22 @@ def test(manifest_path):
             checked("go","test","-v","-count=1","-timeout=660s","-run","^TestWindowsDualNativePeer$","./internal/serviceipc",
                 cwd=ROOT/"agent",env=env)
             (OUT/"result.txt").write_text("PASS: native peer TCP/UDP, transport fixture, membership withdrawal and adapter cleanup (see coordinator evidence for direct-path gate).\n")
+        except BaseException:
+            # A fatal Go runtime error bypasses t.Cleanup/defer. Notify
+            # only the authenticated CI coordinator, without printing
+            # the origin, token, or exception body.
+            if mode == "ra1":
+                try:
+                    req = urllib.request.Request(origin+"/ci/result",
+                        data=json.dumps({"role":role,"ok":False}).encode(),
+                        headers={"Authorization":"Bearer "+env["BATTLE_DUAL_TOKEN"],
+                                 "Content-Type":"application/json"}, method="POST")
+                    with urllib.request.urlopen(req,timeout=6) as response:
+                        if response.status == 200:
+                            print("PASS: RA1 outer runner reported terminal test failure",flush=True)
+                except (OSError,ValueError):
+                    print("OPEN: RA1 terminal failure notification unavailable",flush=True)
+            raise
         finally:
             if installed:
                 checked(PS,"-NoLogo","-NoProfile","-NonInteractive","-File",ROOT/"deploy/windows/uninstall-network-service.ps1",env=ps_env())
