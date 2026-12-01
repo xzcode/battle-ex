@@ -21,7 +21,7 @@ FILES = {
     "ddraw.dll": "ddd8d0d42cbe0f652545f2e9acbfa73ec9c71d82ad0a71b0761b36aae8ce6cf1",
     "main.mix": "2e3f21e6007b679585647aecc0414abebc50a2c0bca28c6fabb26983e4e3225a",
     "redalert.mix": "bc6e6578b21c8ab3068fb66ab4b1efd4104d8e1adfac3c5e15f2bc8ef908bda8",
-    "spawn.xdp": "96729267acdb1ba594bc7fc6eb9d4ac256d8f85dfa6e02a6b6c9387f71d8a30e",
+    "spawn.xdp": "96729267acdb1ba594bc7fc6bb9d4ac256d8f85dfa6e02a6b6c9387f71d8a30e",
     "spawn1.mix": "6c09c0b7234be370007551689cb3c8547369f5774dc5782b3020a12cbb0ed8e9",
     "Maps/Standards/scm02ea.mpr": "905b9fd1b4a114df887204dbe5a473a8ef472d8e7a4519ba34c246360769b9ff",
 }
@@ -33,6 +33,23 @@ def download(spec, path):
     if len(data) > limit or hashlib.sha256(data).hexdigest() != expected:
         raise RuntimeError("reviewed RA1 distribution/extractor digest mismatch")
     path.write_bytes(data)
+
+def verify_game_components(game):
+    """Verify every reviewed file from the pinned distribution.
+
+    Kept platform-independent so the exact downloaded package can be
+    checked before publishing a new CI fixture. Never accept a changed
+    component based solely on the installer's own checksum.
+    """
+    actual = {}
+    for name, expected in FILES.items():
+        path = game/name
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest != expected:
+            raise RuntimeError(f"unexpected game component: {name}; expected={expected}, actual={digest}")
+        actual[name] = digest
+    return actual
 
 def main():
     role = os.environ.get("BATTLE_DUAL_ROLE")
@@ -61,14 +78,7 @@ def main():
                        cwd=work, env=env, timeout=120, check=True,
                        stdout=subprocess.DEVNULL)
         game = work/"unpacked/app"
-        actual = {}
-        for name, expected in FILES.items():
-            path = game/name
-            with path.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            if digest != expected:
-                raise RuntimeError("unexpected game component: "+name)
-            actual[name] = digest
+        actual = verify_game_components(game)
         # Only these structured hashes are uploaded, never the executable,
         # game assets, actual replay or installer.
         out = ROOT/"artifacts"/("dual-peer-"+role)

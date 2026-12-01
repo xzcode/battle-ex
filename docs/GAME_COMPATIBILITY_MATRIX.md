@@ -626,3 +626,21 @@ replay or spawn config is published as a CI artifact. The dedicated
 runner installation directory is deleted in an always-run cleanup
 step, and the isolated development download/extraction is also
 removed after verification. The first native RA1 result is pending.
+
+## G6A first native attempt (2026-12-01)
+
+[Run 46644433647](https://github.com/xzcode/battle-ex/actions/runs/46644433647)
+on commit 9d66ac3e05e450527a76d3861bb6c5fe97396566: both Windows
+runners obtained the reviewed package and extractor, then failed at the
+spawn.xdp component checksum. No game process or native match was run;
+the coordinator correctly aborted on a failed setup artifact.
+A fresh independent extraction of the identical SHA-256-pinned
+installer using the pinned Linux innoextract 1.9 binary confirmed
+a transcription error in the expected spawn.xdp SHA-256 (fc6eb9
+instead of fc6bb9). This was not evidence of different Windows game
+data or a Battle EX network failure. The platform-independent
+verify_game_components routine was exercised against all seven actual
+extracted components; all matched after correction. The second
+native run retains every package/component checksum and now reports
+expected and actual hashes on mismatch. No game binary or asset was
+modified, repackaged, or committed.
