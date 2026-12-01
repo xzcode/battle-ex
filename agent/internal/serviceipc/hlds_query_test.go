@@ -12,6 +12,73 @@ import (
 
 const hldsQueryRounds = 3
 
+// Keep the role-specific measurements separate. Zero local successes
+// must never be rewritten into remote success (or vice versa).
+type hldsFixtureResult struct {
+	Info     hldsInfo
+	Queries  int
+	Listener bool
+	LocalUDP *bool
+}
+
+// Before HLDS owns the game port, verify the Windows IP stack's
+// same-address UDP delivery using a temporary socket on exactly that
+// overlay address and port. This is diagnostic, not game evidence.
+func hldsSelfUDP(localIP string, port int, marker []byte) error {
+	ip := net.ParseIP(localIP).To4()
+	if ip == nil || port < 0 || port > 65535 || len(marker) == 0 || len(marker) > 128 {
+		return errors.New("invalid local UDP diagnostic")
+	}
+	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip, Port: port})
+	if err != nil {
+		return err
+	}
+	defer server.Close()
+	client, err := net.DialUDP("udp4", &net.UDPAddr{IP: ip}, server.LocalAddr().(*net.UDPAddr))
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	if err = server.SetDeadline(deadline); err != nil {
+		return err
+	}
+	if err = client.SetDeadline(deadline); err != nil {
+		return err
+	}
+	if _, err = client.Write(marker); err != nil {
+		return err
+	}
+	buf := make([]byte, 256)
+	n, from, err := server.ReadFromUDP(buf)
+	if err != nil {
+		return err
+	}
+	if !from.IP.Equal(ip) || !bytes.Equal(buf[:n], marker) {
+		return errors.New("unexpected local UDP diagnostic payload or source")
+	}
+	if _, err = server.WriteToUDP(buf[:n], from); err != nil {
+		return err
+	}
+	n, err = client.Read(buf)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(buf[:n], marker) {
+		return errors.New("local UDP echo mismatch")
+	}
+	return nil
+}
+
+func TestHLDSSelfUDP(t *testing.T) {
+	if err := hldsSelfUDP("127.0.0.1", 0, []byte("fixture-local-udp")); err != nil {
+		t.Fatal(err)
+	}
+	if err := hldsSelfUDP("invalid", 0, []byte("fixture")); err == nil {
+		t.Fatal("invalid address accepted")
+	}
+}
+
 var a2sHeader = []byte{255, 255, 255, 255}
 
 type hldsInfo struct {
@@ -110,16 +177,20 @@ func queryA2S(conn *net.UDPConn, request []byte, player bool) ([]byte, error) {
 		return nil, err
 	}
 	challenges := 0
+	received := 0
+	var lastType byte
 	buf := make([]byte, 4096)
 	for i := 0; i < 12; i++ {
 		n, err := conn.Read(buf)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("received=%d challenges=%d lastType=0x%02x: %w", received, challenges, lastType, err)
 		}
+		received++
 		b := buf[:n]
 		if n < 5 || !bytes.Equal(b[:4], a2sHeader) {
 			continue
 		}
+		lastType = b[4]
 		if b[4] == 'A' {
 			if n != 9 || challenges >= 2 {
 				return nil, errors.New("invalid/repeated A2S challenge")

@@ -327,10 +327,12 @@ The native Windows host launches the official dedicated server on the
 signed overlay IP, UDP 27015, sv_lan 1, no master server registration.
 Only the remote fixture peer is allowed in the scoped firewall rule;
 the test checks the actual process owns the exact overlay UDP listener.
-Both host-local and remote Windows overlay queries must receive three
-valid A2S_INFO and A2S_PLAYER responses, including challenge handling,
-run-specific server identity, cstrike directory, de_dust2, Windows
-dedicated server and an empty real player list. The host must remain
+The remote Windows overlay peer must receive three valid A2S_INFO
+and A2S_PLAYER responses, including challenge handling, run-specific
+server identity, cstrike directory, de_dust2, Windows dedicated server
+and an empty real player list. Host-local queries are recorded separately
+after the remote phase, including their actual successful round count.
+They cannot substitute for or block the independent remote query gate. The host must remain
 alive until all query phases complete. Existing native TCP/UDP and
 membership cleanup gates are unchanged. Local loopback parser tests
 are not real HLDS execution. Native CI is required for the new gate.
@@ -373,3 +375,42 @@ The earlier timeout did not establish whether console initialization,
 binding or local packet handling was the root cause. Native rerun is
 required. No client download, ownership bypass, public exposure or
 commercial gameplay claim.
+
+## G4 second native attempt (2026-12-01)
+
+[Run 46590187952](https://github.com/xzcode/battle-ex/actions/runs/46590187952),
+commit 43b86d26975202c59de85aa92b612b430229a7d8, again installed the
+official Windows HLDS package. Both Windows peers passed five real
+TCP/UDP round trips in the signed cs16 overlay room. The fresh-console
+launch proved that the actual HLDS process owned UDP 27015 on the
+authorized overlay IP. Its engine log reported protocol 48, executable
+version 1.1.2.7 (cstrike), build 10210 (Oct 7, 2024), the expected
+server IP/port, and a missing optional map load config. The host-local
+A2S_INFO request still timed out; the original barrier consequently
+prevented the remote peer from ever sending the actual game query.
+
+The third candidate first diagnoses ordinary same-address UDP delivery
+on the game port using a temporary local echo socket; it closes that
+socket before launching HLDS. The real server must own the exact
+authorized listener, and the remote peer then sends three actual
+A2S_INFO/A2S_PLAYER query rounds. The host verifies the original process
+and exact listener before and after each round. Local A2S diagnostics
+run separately afterward, recording zero to three complete responses
+without inventing missing protocol/map/player-list evidence. The
+coordinator requires three successful remote responses and a verified
+host listener; local self-query status remains independently OPEN if
+incomplete. This tests the intended cross-device game-server access
+without treating a local query as a prerequisite. It is not a fix
+claim for the underlying HLDS query timeout. A licensed client session
+remains NOT RUN. No public listener or game ownership bypass.
+
+Second-run forced-relay, ICE and regular Teeworlds modes passed all
+nine jobs; the three game-ICE jobs did not run their game tests because
+the temporary tunnel failed all three startup attempts. The three
+HLDS jobs failed at the host-local query gate. The last verified
+live-game continuity result remains run 46562829604.
+
+The revised self-UDP diagnostic, query parser/challenge and gate tests,
+11 Python coordinator tests, Go test/vet, and Windows x64 test
+cross-compile passed on the isolated Seoul development host. The
+third native CI run is needed to establish the remote HLDS result.

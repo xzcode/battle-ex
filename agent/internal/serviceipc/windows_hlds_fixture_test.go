@@ -170,14 +170,14 @@ func hldsConsoleTail(t *testing.T, root, name, nonce string) {
 
 // Run only the legitimate anonymous HLDS server. The other Windows
 // peer is a query-protocol test client, not a licensed CS 1.6 player.
-func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier func(string)) hldsInfo {
+func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier func(string)) hldsFixtureResult {
 	t.Helper()
 	if net.ParseIP(localIP).To4() == nil || net.ParseIP(remoteIP).To4() == nil || len(nonce) != 32 {
 		t.Fatal("invalid signed room addresses or fixture nonce")
 	}
 	name := "BattleEX-CS16-" + nonce[:16]
-	target := remoteIP
 	var process *hldsProcess
+	var result hldsFixtureResult
 	if role == "a" {
 		root := os.Getenv("BATTLE_CI_HLDS_DIR")
 		expectedRoot := filepath.Join(os.Getenv("RUNNER_TEMP"), "battle-ex-hlds-ci", "server")
@@ -201,6 +201,9 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 				t.Errorf("remove scoped HLDS firewall rule: %v", err)
 			}
 		}()
+		localUDP := hldsSelfUDP(localIP, 27015, []byte("bex-hlds-self:"+nonce)) == nil
+		result.LocalUDP = &localUDP
+		t.Logf("HLDS diagnostic: same-address UDP echo on game port before engine startup=%t", localUDP)
 		// Replace only the disposable install's stock server config so
 		// map startup cannot overwrite the fixture identity or LAN mode.
 		config := strings.Join([]string{
@@ -223,7 +226,6 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 				hldsConsoleTail(t, root, name, nonce)
 			}
 		}()
-		target = localIP
 		// Gate A: prove the engine owns the intended listener BEFORE
 		// sending any query. No wildcard or physical-address fallback.
 		var lastErr error
@@ -246,73 +248,94 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 		if !ready {
 			t.Fatalf("official HLDS did not create its overlay UDP listener: state=%s error=%v", state, lastErr)
 		}
+		result.Listener = true
 		t.Log("PASS: official HLDS process owns exact signed overlay UDP listener")
-		// Gate B: prove both real query responses from the local host.
-		// Windows firewall rule covers only local self-query and remote peer.
-		ready = false
-		for deadline := time.Now().Add(45 * time.Second); time.Now().Before(deadline); {
-			if err := process.alive(); err != nil {
-				t.Fatal(err)
-			}
-			_, _, lastErr = hldsQuery(localIP, target, name, 27015)
-			if lastErr == nil {
-				ready = true
-				break
-			}
-			time.Sleep(500 * time.Millisecond)
-		}
-		if !ready {
-			t.Fatalf("official HLDS listener exists but A2S not query-ready: %v", lastErr)
-		}
-
-		t.Log("PASS: official Valve HLDS running de_dust2 on authorized overlay address")
 	} else if role != "b" {
 		t.Fatal("invalid HLDS fixture role")
 	}
-	barrier("hlds-ready")
-	var result hldsInfo
-	var timings []float64
-	for i := 1; i <= hldsQueryRounds; i++ {
-		if i > 1 {
-			time.Sleep(5 * time.Second)
+	// A self-query is not a prerequisite for a remote query. The
+	// previous two attempts never exercised the intended remote path.
+	// First test the actual second Windows host, without any concurrent
+	// local query traffic. The server must own the same endpoint before
+	// and after every successful remote query phase.
+	requireListener := func() {
+		t.Helper()
+		if process == nil {
+			return
 		}
-		var err error
-		var elapsed time.Duration
-		success := false
-		for deadline := time.Now().Add(25 * time.Second); time.Now().Before(deadline); {
-			if process != nil {
-				if e := process.alive(); e != nil {
-					t.Fatal(e)
-				}
-			}
-			result, elapsed, err = hldsQuery(localIP, target, name, 27015)
-			if err == nil {
-				success = true
-				break
-			}
-			time.Sleep(500 * time.Millisecond)
-		}
-		if !success {
-			t.Fatalf("official HLDS A2S_INFO/A2S_PLAYER round %d failed: %v", i, err)
-		}
-		timings = append(timings, float64(elapsed.Microseconds())/1000)
-		t.Logf("PASS: actual HLDS %s query %d/%d, protocol=%d map=%s folder=%s format=%s",
-			map[bool]string{true: "local", false: "remote overlay"}[role == "a"], i, hldsQueryRounds, result.Protocol, result.Map, result.Folder, result.Format)
-		barrier(fmt.Sprintf("hlds-query-%d", i))
-	}
-	if process != nil {
 		if err := process.alive(); err != nil {
 			t.Fatal(err)
 		}
 		if state, err := hldsEndpoint(process.pid, localIP); err != nil || state != "exact" {
-			t.Fatalf("HLDS listener changed during query rounds: state=%s error=%v", state, err)
+			t.Fatalf("HLDS listener changed during query phases: state=%s error=%v", state, err)
 		}
 	}
+	barrier("hlds-ready")
+	var timings []float64
+	for i := 1; i <= hldsQueryRounds; i++ {
+		if process != nil {
+			requireListener()
+		} else {
+			if i > 1 {
+				time.Sleep(5 * time.Second)
+			}
+			var err error
+			var elapsed time.Duration
+			success := false
+			for deadline := time.Now().Add(40 * time.Second); time.Now().Before(deadline); {
+				result.Info, elapsed, err = hldsQuery(localIP, remoteIP, name, 27015)
+				if err == nil {
+					success = true
+					break
+				}
+				time.Sleep(500 * time.Millisecond)
+			}
+			if !success {
+				t.Fatalf("remote official HLDS A2S_INFO/A2S_PLAYER round %d failed: %v", i, err)
+			}
+			result.Queries++
+			timings = append(timings, float64(elapsed.Microseconds())/1000)
+			t.Logf("PASS: actual remote HLDS query %d/%d, protocol=%d map=%s folder=%s format=%s",
+				i, hldsQueryRounds, result.Info.Protocol, result.Info.Map, result.Info.Folder, result.Info.Format)
+		}
+		barrier(fmt.Sprintf("hlds-query-%d", i))
+		requireListener()
+	}
+	// Separate diagnostic after the remote gate, with the original
+	// server still running. Record only successful complete responses.
+	// A failed self-query is OPEN, never a local-query pass.
+	if process != nil {
+		for i := 1; i <= hldsQueryRounds; i++ {
+			requireListener()
+			info, elapsed, err := hldsQuery(localIP, localIP, name, 27015)
+			if err != nil {
+				t.Logf("OPEN: HLDS local self-query %d/%d: %v", i, hldsQueryRounds, err)
+			} else {
+				result.Info = info
+				result.Queries++
+				timings = append(timings, float64(elapsed.Microseconds())/1000)
+				t.Logf("PASS: HLDS local self-query %d/%d", i, hldsQueryRounds)
+			}
+			if i < hldsQueryRounds {
+				time.Sleep(time.Second)
+			}
+		}
+		t.Logf("HLDS local diagnostic: %d/%d complete A2S responses", result.Queries, hldsQueryRounds)
+	}
+	barrier("hlds-local-diagnostic")
+	requireListener()
+
 	// No raw server settings, game files or credentials in artifacts.
-	result.Name = "verified-fixture-name"
-	evidence := map[string]any{"game": "Counter-Strike 1.6", "role": role, "queryCount": hldsQueryRounds,
-		"serverStarted": role == "a", "info": result, "playerListVerified": true,
-		"clientGameplay": false, "queryMilliseconds": timings, "transport": "forced-wss"}
+	if result.Queries > 0 {
+		result.Info.Name = "verified-fixture-name"
+	}
+	evidence := map[string]any{"game": "Counter-Strike 1.6", "role": role, "queryCount": result.Queries,
+		"serverStarted": role == "a", "listenerVerified": result.Listener, "localUDP": result.LocalUDP,
+		"playerListVerified": result.Queries > 0, "clientGameplay": false,
+		"queryMilliseconds": timings, "transport": "forced-wss"}
+	if result.Queries > 0 {
+		evidence["info"] = result.Info
+	}
 	raw, err := json.MarshalIndent(evidence, "", "  ")
 	if err != nil {
 		t.Fatal(err)

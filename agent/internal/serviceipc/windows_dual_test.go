@@ -476,7 +476,7 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		t.Log("PASS: native TCP and UDP traffic via restored WSS after actual ICE signaling loss")
 	}
 
-	var hldsResult hldsInfo
+	var hldsResult hldsFixtureResult
 	if hldsMode {
 		hldsResult = runHLDSFixture(t, role, localIP, remoteIP, nonce, func(phase string) { barrier(phase) })
 	} else if gameMode {
@@ -598,12 +598,14 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		evidence["gameSynced"] = true
 	}
 	if hldsMode {
-		evidence["hldsMap"] = hldsResult.Map
-		evidence["hldsFolder"] = hldsResult.Folder
-		evidence["hldsProtocol"] = hldsResult.Protocol
-		evidence["hldsQueries"] = hldsQueryRounds
+		evidence["hldsMap"] = hldsResult.Info.Map
+		evidence["hldsFolder"] = hldsResult.Info.Folder
+		evidence["hldsProtocol"] = hldsResult.Info.Protocol
+		evidence["hldsQueries"] = hldsResult.Queries
 		evidence["hldsServer"] = role == "a"
-		evidence["hldsPlayerList"] = true
+		evidence["hldsListener"] = hldsResult.Listener
+		evidence["hldsLocalUDP"] = hldsResult.LocalUDP
+		evidence["hldsPlayerList"] = hldsResult.Queries > 0
 		evidence["hldsClientGameplay"] = false
 	}
 	if mode == "game-ice" {

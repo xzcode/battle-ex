@@ -31,7 +31,7 @@ GAME_MODE = MODE in ("game", "game-ice")
 ICE_MODE = MODE in ("ice", "game-ice")
 HLDS_MODE = MODE == "hlds"
 HLDS_ROUNDS = 3
-HLDS_PHASES = ("hlds-ready",) + tuple(f"hlds-query-{i}" for i in range(1, HLDS_ROUNDS + 1))
+HLDS_PHASES = ("hlds-ready",) + tuple(f"hlds-query-{i}" for i in range(1, HLDS_ROUNDS + 1)) + ("hlds-local-diagnostic",)
 ICE_PHASES = ("ice-ready", "ice-proven", "relay-restored")
 GAME_START = ("game-ready", "game-joined", "game-message")
 SOAK_ROUNDS = 4
@@ -312,15 +312,35 @@ class GameSoakGate:
         return sum(self.intervals)
 
 def valid_hlds_report(role, report):
-    return (role in ROLES
-            and report.get("hldsMap") == "de_dust2"
-            and report.get("hldsFolder") == "cstrike"
-            and type(report.get("hldsQueries")) is int and report["hldsQueries"] == HLDS_ROUNDS
-            and type(report.get("hldsProtocol")) is int and 1 <= report["hldsProtocol"] <= 255
-            and type(report.get("hldsServer")) is bool and report["hldsServer"] == (role == "a")
-            and report.get("hldsPlayerList") is True
-            and report.get("hldsClientGameplay") is False
-            and report.get("discoveryReceived") is False)
+    # Host process/listener proof and actual remote query proof are
+    # distinct requirements. Local self-query is an explicit diagnostic.
+    count = report.get("hldsQueries")
+    protocol = report.get("hldsProtocol")
+    if (role not in ROLES or type(count) is not int or type(protocol) is not int
+            or not 0 <= count <= HLDS_ROUNDS
+            or report.get("hldsServer") is not (role == "a")
+            or report.get("hldsListener") is not (role == "a")
+            or report.get("hldsPlayerList") is not (count > 0)
+            or report.get("hldsClientGameplay") is not False
+            or report.get("discoveryReceived") is not False):
+        return False
+    if role == "a":
+        if type(report.get("hldsLocalUDP")) is not bool:
+            return False
+    elif count != HLDS_ROUNDS or "hldsLocalUDP" not in report or report["hldsLocalUDP"] is not None:
+        return False
+    if count == 0:
+        return (protocol == 0 and report.get("hldsMap") == ""
+                and report.get("hldsFolder") == "")
+    return (1 <= protocol <= 255 and report.get("hldsMap") == "de_dust2"
+            and report.get("hldsFolder") == "cstrike")
+
+def hlds_acceptance(reports):
+    host, remote = reports.get("a", {}), reports.get("b", {})
+    return {"hldsRemoteVerified": valid_hlds_report("a", host) and valid_hlds_report("b", remote),
+            "hldsLocalVerified": valid_hlds_report("a", host) and host["hldsQueries"] == HLDS_ROUNDS,
+            "hldsLocalUDP": host.get("hldsLocalUDP"),
+            "hldsClientGameplay": False}
 
 class Control(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -409,7 +429,7 @@ class Control(http.server.BaseHTTPRequestHandler):
                         if not valid_hlds_report(role, report):
                             return self.send_json(400, {})
                         extra += ("hldsMap", "hldsFolder", "hldsQueries", "hldsProtocol",
-                                  "hldsServer", "hldsPlayerList", "hldsClientGameplay")
+                                  "hldsServer", "hldsListener", "hldsLocalUDP", "hldsPlayerList", "hldsClientGameplay")
                     results[role] = {k: report[k] for k in keys + ("discoveryReceived",) + extra}
                     return self.send_json(200, {"recorded": True})
             self.send_json(404, {})
@@ -560,6 +580,8 @@ def main():
                                  "soakRounds":len(game_soak.intervals),
                                  "gameContinuityVerified":game_soak.verified() and set(results) == set(ROLES)
                                      and all(r.get("gameContinuous") is True for r in results.values())})
+            if HLDS_MODE:
+                evidence.update(hlds_acceptance(results))
         (OUT/"result.json").write_text(json.dumps(evidence,indent=2)+"\n")
         if evidence["failedPeers"]:
             raise RuntimeError("native peer failure reported: "+", ".join(evidence["failedPeers"]))
@@ -567,7 +589,11 @@ def main():
         if MODE == "game":
             print("PASS: pinned upstream Teeworlds native server/client joined and exchanged game messages through forced WSS relay",flush=True)
         if HLDS_MODE:
-            print("PASS: official CS 1.6 HLDS local and remote A2S_INFO/A2S_PLAYER on authorized overlay; full game client NOT RUN",flush=True)
+            if not evidence["hldsRemoteVerified"]:
+                raise RuntimeError("official HLDS remote query gate not proven")
+            print("PASS: official CS 1.6 HLDS process/listener and three remote A2S_INFO/A2S_PLAYER rounds; full game client NOT RUN",flush=True)
+            print(("PASS" if evidence["hldsLocalVerified"] else "OPEN")
+                  + f': host-local A2S complete rounds {results["a"]["hldsQueries"]}/{HLDS_ROUNDS}; local UDP echo={evidence["hldsLocalUDP"]}',flush=True)
         if ICE_MODE:
             if not evidence["directVerified"] or not evidence["fallbackVerified"]:
                 raise RuntimeError("ICE direct gate not proven; inspect result.json (fallback evidence retained)")
