@@ -40,6 +40,7 @@ database, domain, GitHub PAT or repository secrets.
 | Directed broadcast receive on two Windows peers | Passed in both directions: run 46363908338 |
 | Actual two-Windows direct ICE/NAT | Passed: run 46382039700 |
 | Warcraft III LAN discover/join/gameplay | Open; target official Legacy TFT 1.29.2 (build 9232), with licensed clients |
+| Red Alert 1 native freeware multiplayer (G6A) | CnCNet original-engine direct spawner; native dual-Windows CI pending |
 | Red Alert 2 LAN/IPX/edition compatibility | Open |
 | CS 1.6 dedicated server / A2S query | Passed: official HLDS, 3 remote and 3 host-local rounds, run 46598990926 |
 | CS 1.6 licensed Windows client join/gameplay | Open; legitimate client entitlement required |
@@ -572,3 +573,56 @@ ephemeral runner fixture. Do not store publisher credentials,
 product keys or proprietary game files in this repository or public
 CI artifacts. G5/G6 remain OPEN. A free engine or single-player demo
 does not establish retail game multiplayer compatibility.
+
+## G6A: Red Alert 1 original-engine freeware multiplayer (2026-12-01)
+
+Red Alert 1 was released as freeware in 2008. The first Red Alert-series
+fixture uses the free multiplayer package published on
+https://cncnet.org/red-alert (Funky\'s client / Multiplayer + Skirmish).
+It does not use a Red Alert 2 download, an OpenRA recreation, or a
+modified Battle EX copy of the game. The package was downloaded and
+extracted on the isolated development host; its full package hash,
+original RA95 spawner binary, compatibility renderer, game data and
+Middle Mayhem (2) map were verified. Only a noncommercial, private
+development fixture is intended; no CnCNet public chat, lobby, ladder,
+tunnel or updater is used. CnCNet terms prohibit commercial use of its
+software; this test does not license it for inclusion in a commercial
+product. See https://cncnet.org/terms-and-conditions .
+The upstream published spawner source was reviewed at
+https://github.com/CnCNet/ra-patches/tree/0473671144b0927f8c9d19fd948f18c4d10fb97f .
+The downloaded community package is not claimed to have been built
+from that exact archived source commit.
+
+A separate three-job Windows RA1 workflow obtains the same SHA-256-
+pinned official community package and pinned innoextract tool on
+each ephemeral Windows VM. It extracts data without running the
+installer, verifies the actual game executable/assets and map, and
+runs two native ra95-spawn.exe processes. The private custom room uses
+the existing signed connected /24 and forced WSS relay, no public game
+service or third-party tunnel. Spawn settings declare two reciprocal
+human players, same game ID/seed/map, no AI, direct UDP 1234 with
+Tunnel.Port=0. The test uses the game's existing cnc-ddraw wrapper
+with windowed GDI, not a synthetic game implementation. Per-program
+firewall rules block all non-peer IPv4 and IPv6 destinations/sources
+and permit only the authorized incoming overlay peer at the game port.
+
+After the native TCP/UDP baseline, synthetic echo listeners are closed.
+Each actual game PID must own UDP 1234, and its own ratest.rarec
+event recording and the authorized bidirectional WireGuard counters
+must advance. Both independent peers must pass three additional
+20-second progress windows; the coordinator checks the time separately.
+No stale replay, game-end/desync evidence, game process exit or
+lost running peer status is allowed during the match. The replay
+growth requirement is based on the original engine\'s frame event
+recording (EA published CODE/QUEUE.CPP, Queue_Record), not a header
+file or simulated packet proof. This is an initial automatic two-human-
+slot match-progress gate, not a claim of manual player commands,
+native LAN-browser discovery, match-end/resign handling, the unpatched
+IPX game, Red Alert 2, anti-cheat, or all NAT environments.
+
+Only hashes, aggregate byte counts, elapsed time and outcome JSON
+are retained as evidence. No executable, game asset, map, full
+replay or spawn config is published as a CI artifact. The dedicated
+runner installation directory is deleted in an always-run cleanup
+step, and the isolated development download/extraction is also
+removed after verification. The first native RA1 result is pending.

@@ -1,0 +1,263 @@
+//go:build windows
+
+package serviceipc
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xzcode/battle-ex/agent/internal/roomnet"
+)
+
+type ra1Result struct {
+	Rounds       int
+	ReplayGrowth int64
+	Tx, Rx       uint64
+	Seconds      float64
+}
+
+func ra1PS(t *testing.T, script string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; "+script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("RA1 scoped Windows operation failed: %v (%s)", err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+func ra1SHA(t *testing.T, path, expected string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != expected {
+		t.Fatalf("unexpected pinned RA1 component: %s", filepath.Base(path))
+	}
+	return data
+}
+
+func runRA1Fixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier func(string), peerStatus func() (roomnet.PeerStatus, bool)) ra1Result {
+	t.Helper()
+	root := os.Getenv("BATTLE_CI_RA1_DIR")
+	expected := filepath.Join(os.Getenv("RUNNER_TEMP"), "battle-ex-ra1-ci", "unpacked", "app")
+	if root == "" || !strings.EqualFold(filepath.Clean(root), filepath.Clean(expected)) {
+		t.Fatal("missing isolated RA1 game installation")
+	}
+	exe := filepath.Join(root, "ra95-spawn.exe")
+	ra1SHA(t, exe, ra1ExecutableSHA)
+	data := ra1SHA(t, filepath.Join(root, "Maps", "Standards", "scm02ea.mpr"), ra1MapSHA)
+	settings, err := ra1SpawnConfig(role, localIP, remoteIP, nonce, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string][]byte{
+		"spawnmap.ini": data,
+		"spawn.ini":    []byte(settings),
+		// Use the distribution's existing cnc-ddraw compatibility renderer.
+		// Windowed GDI avoids needing a physical GPU, not a mock engine.
+		"ddraw.ini": []byte("[ddraw]\r\nwindowed=true\r\nfullscreen=false\r\nrenderer=gdi\r\nwidth=640\r\nheight=400\r\nmaxfps=30\r\nhandlemouse=false\r\nnoactivateapp=true\r\nsinglecpu=true\r\nmaxgameticks=120\r\n"),
+	} {
+		if err = os.WriteFile(filepath.Join(root, name), content, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"ratest.rarec", "stats.dmp", "MapSnap.MPR", "dolist.txt", "SYNC.TXT"} {
+		if _, err = os.Stat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Fatalf("stale or inaccessible RA1 evidence: %s", name)
+		}
+	}
+	outside, err := ra1OutsidePeer(remoteIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Deny all non-peer IPv4 and all IPv6 traffic for this game executable.
+	// This permits the known freeware game to run entirely privately.
+	// The CnCNet client/updater is never launched.
+	rule := "BattleEX RA1 " + role
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+	addresses := make([]string, 0, len(outside))
+	for _, p := range outside {
+		addresses = append(addresses, quote(p))
+	}
+	defer func() {
+		ra1PS(t, "Get-NetFirewallRule -Group "+quote(rule)+" -ErrorAction SilentlyContinue | Remove-NetFirewallRule")
+	}()
+	ra1PS(t, "New-NetFirewallRule -DisplayName "+quote(rule+" inbound block")+" -Group "+quote(rule)+" -Direction Inbound -Action Block -Program "+quote(exe)+" -RemoteAddress @("+strings.Join(addresses, ",")+") -Profile Any | Out-Null; "+
+		"New-NetFirewallRule -DisplayName "+quote(rule+" outbound block")+" -Group "+quote(rule)+" -Direction Outbound -Action Block -Program "+quote(exe)+" -RemoteAddress @("+strings.Join(addresses, ",")+") -Profile Any | Out-Null; "+
+		"New-NetFirewallRule -DisplayName "+quote(rule+" game UDP")+" -Group "+quote(rule)+" -Direction Inbound -Action Allow -Program "+quote(exe)+" -Protocol UDP -LocalPort 1234 -RemotePort 1234 -LocalAddress "+quote(localIP)+" -RemoteAddress "+quote(remoteIP)+" -Profile Any | Out-Null")
+	barrier("ra1-ready")
+	output, err := os.Create(filepath.Join(t.TempDir(), "ra1-process.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-SPAWN", "-CD.")
+	cmd.Dir = root
+	cmd.Stdout, cmd.Stderr = output, output
+	for _, item := range os.Environ() {
+		key, _, _ := strings.Cut(item, "=")
+		key = strings.ToUpper(key)
+		if strings.HasPrefix(key, "BATTLE_") || strings.HasPrefix(key, "GITHUB_") || strings.HasPrefix(key, "ACTIONS_") || key == "GH_TOKEN" || key == "GITHUB_TOKEN" {
+			continue
+		}
+		cmd.Env = append(cmd.Env, item)
+	}
+	if err = cmd.Start(); err != nil {
+		output.Close()
+		t.Fatal("start actual Red Alert 1", err)
+	}
+	done := make(chan error, 1)
+	go func() { e := cmd.Wait(); output.Close(); done <- e; close(done) }()
+	alive := func() {
+		t.Helper()
+		select {
+		case e := <-done:
+			t.Fatalf("original RA1 process exited early: %v", e)
+		default:
+		}
+		for _, name := range []string{"stats.dmp", "MapSnap.MPR", "dolist.txt", "SYNC.TXT"} {
+			if _, e := os.Stat(filepath.Join(root, name)); e == nil {
+				t.Fatalf("unexpected RA1 end-of-game/desync evidence: %s", name)
+			}
+		}
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		select {
+		case <-done:
+		case <-time.After(8 * time.Second):
+			t.Error("RA1 process did not exit")
+		}
+		if t.Failed() {
+			// Diagnostics are file names, sizes and process state only, not
+			// proprietary game data, replay contents or private fixture config.
+			for _, name := range []string{"ratest.rarec", "stats.dmp", "MapSnap.MPR", "dolist.txt", "SYNC.TXT"} {
+				if st, e := os.Stat(filepath.Join(root, name)); e == nil {
+					t.Logf("RA1 diagnostic %s size=%d", name, st.Size())
+				}
+			}
+		}
+	}()
+	read := func() (ra1Window, bool) {
+		alive()
+		p, ok := peerStatus()
+		if !ok {
+			return ra1Window{}, false
+		}
+		tx, e := strconv.ParseUint(p.TxBytes, 10, 64)
+		if e != nil {
+			return ra1Window{}, false
+		}
+		rx, e := strconv.ParseUint(p.RxBytes, 10, 64)
+		if e != nil {
+			return ra1Window{}, false
+		}
+		st, e := os.Stat(filepath.Join(root, "ratest.rarec"))
+		if e != nil || !st.Mode().IsRegular() {
+			return ra1Window{}, false
+		}
+		return ra1Window{st.Size(), tx, rx}, true
+	}
+	waitFor(t, "actual Red Alert 1 game owns configured UDP port", 45*time.Second, func() bool {
+		alive()
+		state := ra1PS(t, fmt.Sprintf("$a=@(Get-NetUDPEndpoint -ErrorAction Stop | Where-Object {$_.OwningProcess -eq %d -and $_.LocalPort -eq 1234}); if($a.Count -eq 1 -and ($a[0].LocalAddress -eq '0.0.0.0' -or $a[0].LocalAddress -eq %s)){'ready'} else {'pending'}", cmd.Process.Pid, quote(localIP)))
+		return state == "ready"
+	})
+	t.Log("PASS: original RA1 executable owns the private match UDP listener")
+	// The original engine records its event queue after multiplayer frame
+	// synchronization. A file's initial header alone is not evidence.
+	var initial ra1Window
+	waitFor(t, "native RA1 replay recording and authorized relay peer", 50*time.Second, func() bool {
+		p, ok := read()
+		if ok && p.Replay > 0 {
+			initial = p
+			return true
+		}
+		return false
+	})
+	var ready ra1Window
+	waitFor(t, "native game recording and actual bidirectional encrypted traffic progress", 40*time.Second, func() bool {
+		p, ok := read()
+		if ok && ra1Growth(initial, p) {
+			ready = p
+			return true
+		}
+		return false
+	})
+	t.Log("PASS: native RA1 recording advanced after startup and both peer byte counters increased")
+	barrier("ra1-playing")
+	baseline := ready
+	// Start each timed sample only after both peers have acknowledged the
+	// first phase. No synthetic TCP/UDP echo listeners remain open.
+	before, ok := read()
+	if !ok {
+		t.Fatal("RA1 path lost before timed sample")
+	}
+	baseline = before
+	started := time.Now()
+	for i := 1; i <= ra1Rounds; i++ {
+		deadline := time.Now().Add(time.Duration(ra1Interval) * time.Second)
+		for time.Now().Before(deadline) {
+			if _, ok := read(); !ok {
+				t.Fatal("lost running RA1 game/authorized WSS path during timed match")
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		after, ok := read()
+		if !ok || !ra1Growth(before, after) {
+			t.Fatalf("RA1 native match progress round %d not proven: replay=%d->%d tx=%d->%d rx=%d->%d", i, before.Replay, after.Replay, before.Tx, after.Tx, before.Rx, after.Rx)
+		}
+		t.Logf("PASS: RA1 live game round %d/%d replay growth=%d tx delta=%d rx delta=%d", i, ra1Rounds, after.Replay-before.Replay, after.Tx-before.Tx, after.Rx-before.Rx)
+		barrier(fmt.Sprintf("ra1-round-%d", i))
+		before = after
+	}
+	last, ok := read()
+	if !ok {
+		t.Fatal("RA1 path lost before finish")
+	}
+	result := ra1Result{ra1Rounds, last.Replay - baseline.Replay, last.Tx - baseline.Tx, last.Rx - baseline.Rx, time.Since(started).Seconds()}
+	barrier("ra1-finished")
+	// Stop both actual game processes before room withdrawal. This first
+	// gate is automated match progress, not interactive player input,
+	// native LAN-browser discovery or graceful match completion.
+	if e := cmd.Process.Kill(); e != nil {
+		t.Fatal("stop RA1 game", e)
+	}
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("RA1 process did not stop")
+	}
+	out := os.Getenv("BATTLE_DUAL_GAME_EVIDENCE")
+	if out == "" {
+		t.Fatal("missing evidence directory")
+	}
+	if err = os.MkdirAll(out, 0700); err != nil {
+		t.Fatal(err)
+	}
+	report := map[string]any{"game": "Red Alert 1", "role": role, "distributionSHA256": ra1PackageSHA,
+		"engineSHA256": ra1ExecutableSHA, "mapSHA256": ra1MapSHA, "map": "Middle Mayhem (2)",
+		"nativeProcess": true, "rounds": result.Rounds, "replayGrowth": result.ReplayGrowth,
+		"txDelta": result.Tx, "rxDelta": result.Rx, "seconds": result.Seconds, "forcedRelay": true,
+		"lanBrowserTested": false, "interactiveInputTested": false, "gameStopped": true}
+	raw, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(out, "ra1-match.json"), append(raw, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}

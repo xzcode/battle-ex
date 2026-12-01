@@ -39,12 +39,13 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		return s
 	}
 	mode := get("MODE")
-	if mode != "relay" && mode != "ice" && mode != "game" && mode != "game-ice" && mode != "hlds" {
+	if mode != "relay" && mode != "ice" && mode != "game" && mode != "game-ice" && mode != "hlds" && mode != "ra1" {
 		t.Fatal("invalid transport mode")
 	}
 	gameMode := mode == "game" || mode == "game-ice"
 	hldsMode := mode == "hlds"
-	unicastMode := gameMode || hldsMode
+	ra1Mode := mode == "ra1"
+	unicastMode := gameMode || hldsMode || ra1Mode
 	iceMode := mode == "ice" || mode == "game-ice"
 	origin, issuer, token := get("ORIGIN"), get("ISSUER"), get("TOKEN")
 	user, peer, room, role, nonce := get("USER"), get("PEER"), get("ROOM"), get("ROLE"), get("NONCE")
@@ -522,7 +523,20 @@ func TestWindowsDualNativePeer(t *testing.T) {
 	}
 
 	var hldsResult hldsFixtureResult
-	if hldsMode {
+	var ra1Result ra1Result
+	if ra1Mode {
+		// Shut down synthetic traffic before recording game evidence.
+		_ = tcp.Close()
+		_ = udp.Close()
+		ra1Result = runRA1Fixture(t, role, localIP, remoteIP, nonce, func(phase string) { barrier(phase) }, func() (roomnet.PeerStatus, bool) {
+			s := status()
+			if s.State != "running" || s.RoomID != room || len(s.Peers) != 1 {
+				return roomnet.PeerStatus{}, false
+			}
+			p := s.Peers[0]
+			return p, p.UserID == peer && p.IP == remoteIP && p.RelayConnected && p.Mode == "relay-configured"
+		})
+	} else if hldsMode {
 		hldsResult = runHLDSFixture(t, role, localIP, remoteIP, nonce, func(phase string) { barrier(phase) })
 	} else if gameMode {
 		var pathChecks *gameTransportChecks
@@ -655,6 +669,16 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		evidence["hldsPostMap"] = hldsResult.PostMap
 		evidence["hldsPlayerList"] = hldsResult.Queries > 0
 		evidence["hldsClientGameplay"] = false
+	}
+	if ra1Mode {
+		evidence["ra1Engine"] = ra1ExecutableSHA
+		evidence["ra1Map"] = ra1MapSHA
+		evidence["ra1Rounds"] = ra1Result.Rounds
+		evidence["ra1ReplayGrowth"] = ra1Result.ReplayGrowth
+		evidence["ra1Tx"] = ra1Result.Tx
+		evidence["ra1Rx"] = ra1Result.Rx
+		evidence["ra1Seconds"] = ra1Result.Seconds
+		evidence["ra1Stopped"] = true
 	}
 	if mode == "game-ice" {
 		evidence["gameContinuous"] = true

@@ -259,5 +259,33 @@ class FailedPeerBarrierTests(unittest.TestCase):
                 server.server_close()
                 thread.join(timeout=3)
 
+class RA1GateTests(unittest.TestCase):
+    def test_report_and_clock_require_three_real_progress_windows(self):
+        report = {"ra1Engine": coordinator.RA1_ENGINE, "ra1Map": coordinator.RA1_MAP,
+                  "ra1Rounds": 3, "ra1ReplayGrowth": 768, "ra1Tx": 6144,
+                  "ra1Rx": 6144, "ra1Seconds": 60.1, "ra1Stopped": True,
+                  "discoveryReceived": False}
+        self.assertTrue(coordinator.valid_ra1_report(report))
+        for key, bad in (("ra1Rounds", 2), ("ra1ReplayGrowth", 0), ("ra1Tx", 6143),
+                         ("ra1Rx", 0), ("ra1Seconds", 59.9), ("ra1Seconds", float("nan")),
+                         ("ra1Stopped", False), ("ra1Engine", "wrong"), ("discoveryReceived", True)):
+            self.assertFalse(coordinator.valid_ra1_report(dict(report, **{key: bad})))
+        with patch.object(coordinator, "ra1_times", {}):
+            both = {"a", "b"}
+            coordinator.ra1_record_phase("ra1-ready", both, 99)
+            coordinator.ra1_record_phase("ra1-playing", both, 100)
+            coordinator.ra1_record_phase("ra1-round-1", {"a"}, 119)
+            with self.assertRaisesRegex(RuntimeError, "too early"):
+                coordinator.ra1_record_phase("ra1-round-1", both, 119.99)
+            self.assertFalse(coordinator.ra1_verified())
+            for i in range(1, 4):
+                phase = f"ra1-round-{i}"
+                coordinator.ra1_record_phase(phase, both, 100+20*i)
+                coordinator.ra1_record_phase(phase, both, 100+20*i+1)
+            self.assertFalse(coordinator.ra1_verified())
+            coordinator.ra1_record_phase("ra1-finished", both, 161)
+            self.assertTrue(coordinator.ra1_verified())
+            self.assertEqual(coordinator.ra1_times["ra1-round-3"]-coordinator.ra1_times["ra1-playing"], 60)
+
 if __name__ == "__main__":
     unittest.main()

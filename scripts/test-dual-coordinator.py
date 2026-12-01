@@ -26,10 +26,16 @@ OUT.mkdir(parents=True, exist_ok=True)
 ROLES = ("a", "b")
 REPO = "xzcode/battle-ex"
 MODE = os.environ.get("BATTLE_DUAL_MODE", "relay")
-assert MODE in ("relay", "ice", "game", "game-ice", "hlds")
+assert MODE in ("relay", "ice", "game", "game-ice", "hlds", "ra1")
 GAME_MODE = MODE in ("game", "game-ice")
 ICE_MODE = MODE in ("ice", "game-ice")
 HLDS_MODE = MODE == "hlds"
+RA1_MODE = MODE == "ra1"
+RA1_ENGINE = "28babe3f366d1919a5394804b4100f8ac67d0b6028a1112401c348e7f018c8a4"
+RA1_MAP = "905b9fd1b4a114df887204dbe5a473a8ef472d8e7a4519ba34c246360769b9ff"
+RA1_ROUNDS = 3
+RA1_INTERVAL = 20
+RA1_PHASES = ("ra1-ready", "ra1-playing") + tuple(f"ra1-round-{i}" for i in range(1, RA1_ROUNDS+1)) + ("ra1-finished",)
 HLDS_ROUNDS = 3
 HLDS_PHASES = ("hlds-port-ready", "hlds-port-echo", "hlds-ready") + tuple(f"hlds-query-{i}" for i in range(1, HLDS_ROUNDS + 1)) + ("hlds-local-diagnostic",)
 ICE_PHASES = ("ice-ready", "ice-proven", "relay-restored")
@@ -42,7 +48,7 @@ GAME_ICE_PHASES = GAME_START + ("ice-ready", "game-direct-ready", "game-direct-m
     "relay-restored", "game-fallback-ready", "game-fallback") + SOAK_PHASES + ("game-synced",)
 PHASES = ("ready", "traffic") + (
     GAME_ICE_PHASES if MODE == "game-ice" else ICE_PHASES if MODE == "ice"
-    else GAME_PHASES if MODE == "game" else HLDS_PHASES if HLDS_MODE else ()) + ("discovery", "left")
+    else GAME_PHASES if MODE == "game" else HLDS_PHASES if HLDS_MODE else RA1_PHASES if RA1_MODE else ()) + ("discovery", "left")
 GAME_COMMIT = "5d682733e482950f686663c129adc4b751c8d790"
 assert os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Linux"
 assert os.environ.get("GITHUB_REPOSITORY") == REPO and os.environ.get("GITHUB_REF") == "refs/heads/master"
@@ -57,6 +63,7 @@ processes, logs = [], []
 server = None
 ice_gate = None
 game_soak = None
+ra1_times = {}
 process_lock = threading.Lock()
 stopped = threading.Event()
 
@@ -198,16 +205,16 @@ def peer_public_keys(d):
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
             return r.returncode == 0 and (target/"public.pem").is_file() and (target/"peer.json").is_file()
         def download_or_failed():
-            if HLDS_MODE and role == "a":
+            if (HLDS_MODE and role == "a") or RA1_MODE:
                 marker = target / "unavailable"
                 marker.mkdir(exist_ok=True)
                 failed = subprocess.run(["gh","run","download",run_id,"-R",REPO,
-                    "-n",f"dual-peer-unavailable-hlds-a-{attempt}","-D",str(marker)],
+                    "-n",f"dual-peer-unavailable-{MODE}-{role}-{attempt}","-D",str(marker)],
                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
                 if failed.returncode == 0 and (marker/"setup-unavailable.txt").is_file():
-                    raise RuntimeError("official HLDS host installation failed")
+                    raise RuntimeError("official game fixture installation failed for "+role)
             return download()
-        wait_for("public key from runner "+role,1080 if HLDS_MODE else 900 if GAME_MODE else 420,download_or_failed)
+        wait_for("public key from runner "+role,1080 if HLDS_MODE else 900 if GAME_MODE or RA1_MODE else 420,download_or_failed)
         meta = json.loads((target/"peer.json").read_text())
         if (meta["run"],meta["attempt"],meta["sha"],meta["mode"],meta["role"]) != (run_id,attempt,sha,MODE,role):
             raise ValueError("wrong peer artifact identity")
@@ -346,6 +353,29 @@ def hlds_acceptance(reports):
             "hldsPostMap": host.get("hldsPostMap"),
             "hldsClientGameplay": False}
 
+def valid_ra1_report(report):
+    return (report.get("ra1Engine") == RA1_ENGINE
+            and report.get("ra1Map") == RA1_MAP
+            and type(report.get("ra1Rounds")) is int and report["ra1Rounds"] == RA1_ROUNDS
+            and type(report.get("ra1ReplayGrowth")) is int and report["ra1ReplayGrowth"] >= 256*RA1_ROUNDS
+            and type(report.get("ra1Tx")) is int and report["ra1Tx"] >= 2048*RA1_ROUNDS
+            and type(report.get("ra1Rx")) is int and report["ra1Rx"] >= 2048*RA1_ROUNDS
+            and type(report.get("ra1Seconds")) in (float,int) and 60 <= report["ra1Seconds"] <= 660
+            and report.get("ra1Stopped") is True and report.get("discoveryReceived") is False)
+
+def ra1_record_phase(phase, reached, now):
+    if reached != set(ROLES) or phase not in RA1_PHASES or phase in ra1_times:
+        return
+    if phase.startswith("ra1-round-"):
+        i = int(phase.rsplit("-",1)[1])
+        previous = "ra1-playing" if i == 1 else f"ra1-round-{i-1}"
+        if previous not in ra1_times or now-ra1_times[previous] < RA1_INTERVAL:
+            raise RuntimeError("RA1 timed game phase too early")
+    ra1_times[phase] = now
+
+def ra1_verified():
+    return all(phase in ra1_times for phase in RA1_PHASES) and ra1_times["ra1-round-3"]-ra1_times["ra1-playing"] >= 60
+
 class Control(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # Never log bearer tokens, bodies or signed URLs.
@@ -396,6 +426,8 @@ class Control(http.server.BaseHTTPRequestHandler):
                             state = ice_gate.phase(phase, role, body, reached)
                         if MODE == "game-ice":
                             game_soak.phase(phase, reached)
+                        if RA1_MODE:
+                            ra1_record_phase(phase, reached, time.monotonic())
                     except RuntimeError:
                         failed_peers.add(role)
                         return self.send_json(200, {"ready": False, "failed": True})
@@ -439,6 +471,10 @@ class Control(http.server.BaseHTTPRequestHandler):
                         extra += ("hldsMap", "hldsFolder", "hldsQueries", "hldsProtocol",
                                   "hldsServer", "hldsListener", "hldsLocalUDP", "hldsPortEcho",
                                   "hldsLoopbackA2S", "hldsPostMap", "hldsPlayerList", "hldsClientGameplay")
+                    if RA1_MODE:
+                        if not valid_ra1_report(report) or not ra1_verified():
+                            return self.send_json(400, {})
+                        extra += ("ra1Engine","ra1Map","ra1Rounds","ra1ReplayGrowth","ra1Tx","ra1Rx","ra1Seconds","ra1Stopped")
                     results[role] = {k: report[k] for k in keys + ("discoveryReceived",) + extra}
                     return self.send_json(200, {"recorded": True})
             self.send_json(404, {})
@@ -503,7 +539,7 @@ def main():
                 context=tls,want=201)
         a,b = (accounts[role]["token"] for role in ROLES)
         room = http_json(local_api,"/api/v1/rooms","POST",
-            {"name":"Dual Windows CI","gameId":"cs16" if HLDS_MODE else "custom" if GAME_MODE else "warcraft3","capacity":2,"visibility":"PRIVATE"},
+            {"name":"Dual Windows CI","gameId":"cs16" if HLDS_MODE else "custom" if GAME_MODE or RA1_MODE else "warcraft3","capacity":2,"visibility":"PRIVATE"},
             a,tls,201)
         fixture_room = room["id"]
         invite = http_json(local_api,f"/api/v1/rooms/{fixture_room}/invitation",token=a,context=tls)
@@ -604,12 +640,20 @@ def main():
                                      and all(r.get("gameContinuous") is True for r in results.values())})
             if HLDS_MODE:
                 evidence.update(hlds_acceptance(results))
+            if RA1_MODE:
+                evidence.update({"ra1MatchVerified":set(results)==set(ROLES) and ra1_verified(),
+                                 "ra1ObservedSeconds":round(ra1_times["ra1-round-3"]-ra1_times["ra1-playing"],3) if ra1_verified() else None,
+                                 "ra1LANBrowserTested":False,"ra1InteractiveInputTested":False})
         (OUT/"result.json").write_text(json.dumps(evidence,indent=2)+"\n")
         if evidence["failedPeers"]:
             raise RuntimeError("native peer failure reported: "+", ".join(evidence["failedPeers"]))
         print("PASS: two independent authenticated Windows jobs completed native TCP/UDP and cleanup",flush=True)
         if MODE == "game":
             print("PASS: pinned upstream Teeworlds native server/client joined and exchanged game messages through forced WSS relay",flush=True)
+        if RA1_MODE:
+            if not evidence["ra1MatchVerified"]:
+                raise RuntimeError("RA1 game progress gate not proven")
+            print(f'PASS: two original Red Alert 1 native engines advanced their recordings and bidirectional game traffic for {evidence["ra1ObservedSeconds"]:.1f}s over forced WSS; LAN browser and interactive input NOT RUN',flush=True)
         if HLDS_MODE:
             if not evidence["hldsRemoteVerified"]:
                 raise RuntimeError("official HLDS remote query gate not proven")
