@@ -43,6 +43,9 @@
     "windows": {
       "wix": {
         "upgradeCode": "7dec0f39-c04d-5a2b-a829-ebec8696772c"
+      },
+      "nsis": {
+        "installerHooks": "windows/legacy-name-guard.nsh"
       }
     }
   }

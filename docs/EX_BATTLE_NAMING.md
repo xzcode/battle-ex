@@ -13,3 +13,10 @@ This is a naming-only change under the EX Series naming convention. Application 
 - Existing pinned historical-schema test binaries keep their original Maven artifact names. Do not treat the display-name migration as a schema or protocol migration.
 
 Build/installer and existing-install upgrade verification remain separate gates. Do not publish a stable release based on a naming change.
+
+
+## Windows NSIS name transition
+
+The old NSIS product-name uninstall key is distinct from the new EX Battle key. A name change alone could leave two applications installed. Adopt the same guarded manual transition exercised by EX Network: if a registered Battle EX NSIS installation exists, block the new installation without deleting registry data, services or user files. Close the old application, uninstall only that application in Windows Settings without choosing to delete app data, then install EX Battle. MSI's historical UpgradeCode remains pinned; native MSI clean install/uninstall is checked by the existing smoke job, but automatic old-to-new MSI upgrade is not certified.
+
+The optional Windows migration job verifies and uses the actual old artifact from [run 46802158479](https://github.com/xzcode/ex-battle/actions/runs/46802158479) and the new build from the same current workflow. The NSIS gate verifies duplicate-install rejection, retained test app-data files, native EX Battle window and clean removal. It is opt-in via a name-migration push marker or workflow dispatch while the retained artifact exists. No privileged network service or game is installed in this test; no release is authorized.

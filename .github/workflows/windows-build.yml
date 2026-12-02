@@ -2,8 +2,13 @@ name: Windows desktop build
 on:
   push:
     branches: [master]
-    paths: ['apps/desktop/**', 'agent/**', '.github/workflows/windows-build.yml', 'scripts/build-windows-network-kit.sh', 'scripts/test-windows-installers.py', 'scripts/record-windows-payloads.py', 'deploy/windows/**']
+    paths: ['apps/desktop/**', 'agent/**', '.github/workflows/windows-build.yml', 'scripts/build-windows-network-kit.sh', 'scripts/test-windows-installers.py', 'scripts/record-windows-payloads.py', 'scripts/test-windows-name-migration.py', 'deploy/windows/**']
   workflow_dispatch:
+    inputs:
+      legacy_name_migration:
+        description: 'Test migration from the retained Battle EX installer'
+        type: boolean
+        default: false
   workflow_call:
 permissions:
   contents: read
@@ -117,3 +122,47 @@ jobs:
           path: artifacts/installer-${{ matrix.format }}/
           if-no-files-found: warn
           retention-days: 14
+  legacy-nsis-migration:
+    needs: build
+    if: github.ref == 'refs/heads/master' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[name migration]')) || inputs.legacy_name_migration == true)
+    permissions:
+      contents: read
+      actions: read
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm original build provenance
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $a=gh api repos/$env:GITHUB_REPOSITORY/actions/artifacts/15566702789 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $a.expired -or $a.name -ne 'battle-ex-windows-x64' -or $a.workflow_run.id -ne 46802158479 -or $a.workflow_run.head_sha -ne '0e41bef5123094008e61aaced67b75050503a94c' -or $a.digest -ne 'sha256:f0690dbaee231387a0e14c3efd4c8d1faea5413e499d2bf4de7b13776d3d555c') {
+            throw 'Original artifact unavailable or provenance changed'
+          }
+      - uses: actions/download-artifact@v4
+        with:
+          name: battle-ex-windows-x64
+          run-id: 46802158479
+          github-token: ${{ github.token }}
+          path: legacy-artifact
+      - uses: actions/download-artifact@v4
+        with:
+          name: ex-battle-windows-x64
+          path: artifacts/windows-desktop
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Native old-name guard and user-data-preserving transition
+        shell: pwsh
+        run: python scripts/test-windows-name-migration.py legacy-artifact artifacts/windows-desktop artifacts/name-migration/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ex-battle-nsis-name-migration-evidence
+          path: artifacts/name-migration/result.json
+          if-no-files-found: warn
+          retention-days: 7
