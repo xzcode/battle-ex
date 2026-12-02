@@ -1,0 +1,67 @@
+name: Meteor 9.07 actual Windows startup
+on:
+  push:
+    branches: ['test/meteor-907-preflight']
+    paths:
+      - '.github/workflows/windows-meteor-startup.yml'
+      - 'scripts/prepare-ci-meteor.py'
+      - 'scripts/test-ci-meteor-startup.ps1'
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: meteor-startup-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  game-startup:
+    strategy:
+      fail-fast: false
+      matrix:
+        peer: [a, b]
+    runs-on: windows-2025
+    timeout-minutes: 9
+    env:
+      BEX_METEOR_ROLE: ${{ matrix.peer }}
+      BEX_METEOR_ENDPOINT: https://maximum-aud-states-approve.trycloudflare.com
+      BEX_METEOR_AUDIENCE: bex-meteor-3b1d7a1e988aaaabaa3a68bab4db1da9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Privately transfer exact candidate and extract without installer execution
+        run: python scripts/prepare-ci-meteor.py prepare
+      - name: Launch actual game in a restricted non-networked job
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -NonInteractive -File scripts/test-ci-meteor-startup.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Return game window evidence through the private endpoint
+        if: always()
+        run: python scripts/prepare-ci-meteor.py screen
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: meteor-startup-summary-${{ matrix.peer }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/battle-ex-meteor-ci/startup.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove candidate and all disposable game files
+        if: always()
+        shell: pwsh
+        run: |
+          $work=Join-Path $env:RUNNER_TEMP 'battle-ex-meteor-ci'
+          $game=Join-Path $work 'unpacked/app/Meteor.exe'
+          $live=@(Get-CimInstance Win32_Process -Filter "Name='Meteor.exe'" | Where-Object ExecutablePath -eq $game)
+          foreach ($p in $live) { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop }
+          $group='BattleEX Meteor Startup ' + $env:GITHUB_RUN_ID + ' ' + $env:BEX_METEOR_ROLE
+          $rules=@(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object Group -eq $group)
+          foreach ($rule in $rules) {
+            if ((Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule).Program -ne $game) { throw 'Unexpected rule scope' }
+            $rule | Remove-NetFirewallRule
+          }
+          if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+          if (Test-Path -LiteralPath $work) { throw 'Game cleanup incomplete' }
+          Write-Host 'PASS: isolated game files and fixture rules removed'

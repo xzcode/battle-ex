@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Private, exact-hash Meteor candidate transfer/extraction for hosted CI.
+Only the specified OIDC workflow may use the temporary endpoint. No game
+content or bearer tokens are written to GitHub artifacts or logs.
+"""
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+import zipfile
+
+SIZE = 429158415
+PACKAGE_SHA = "b86278ee25f4ae108f63f7696801dac858ff87ceaab54e2a9384aba8544c9318"
+FILES = {
+    "Meteor.exe": "baebb6d59e6da61e03660c57c31f842f8a3ec157f07d1e2f9bf8d78373a58619",
+    "ddfix.dll": "536d47c4d1015b031dd2ae2263c1ae987f16ca1aef31648e233b2dcede5be0aa",
+    "server.cfg": "2111b22626d59e5429e9a66c19552a67faaff07db81dc36a78d96dc49a7fd3c4",
+}
+EXTRACTOR = ("https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-windows.zip",
+             "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065", 2 * 1024 * 1024)
+ROLE = os.environ.get("BEX_METEOR_ROLE")
+ROOT = Path(os.environ["RUNNER_TEMP"]) / "battle-ex-meteor-ci"
+ENDPOINT = os.environ["BEX_METEOR_ENDPOINT"]
+AUDIENCE = os.environ["BEX_METEOR_AUDIENCE"]
+if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true" or
+    os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or
+    os.environ.get("GITHUB_REPOSITORY") != "xzcode/battle-ex" or
+    os.environ.get("GITHUB_REF") != "refs/heads/test/meteor-907-preflight" or ROLE not in ("a","b")):
+    raise RuntimeError("restricted to the specified hosted Windows CI")
+u = urllib.parse.urlsplit(ENDPOINT)
+if u.scheme != "https" or not u.hostname or not u.hostname.endswith(".trycloudflare.com") or u.netloc != u.hostname or u.path or u.query or u.fragment:
+    raise RuntimeError("invalid temporary HTTPS endpoint")
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RuntimeError("redirect not allowed on authenticated transfer")
+
+opener = urllib.request.build_opener(NoRedirect())
+
+def token():
+    url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+    req = urllib.request.Request(url + ("&" if "?" in url else "?") + urllib.parse.urlencode({"audience": AUDIENCE}),
+        headers={"Authorization":"Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"], "Accept":"application/json"})
+    with opener.open(req, timeout=20) as response:
+        return json.load(response)["value"]
+
+def request(path, data=None, content_type=None):
+    headers = {"Authorization": "Bearer " + token(), "Cache-Control":"no-cache, no-store"}
+    if content_type: headers["Content-Type"]=content_type
+    return opener.open(urllib.request.Request(ENDPOINT + path + "/" + ROLE,data=data,headers=headers),timeout=90)
+
+def digest(path):
+    with path.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
+
+def prepare():
+    ROOT.mkdir(parents=True, exist_ok=False)
+    package = ROOT / "candidate.exe"
+    archive = ROOT / "extractor.zip"
+    for attempt in range(2):
+        try:
+            h = hashlib.sha256(); count = 0
+            with request("/package") as r, package.open("wb") as f:
+                if r.status != 200 or r.headers.get("Content-Length") != str(SIZE):
+                    raise RuntimeError("unexpected package response")
+                while True:
+                    part = r.read(1024*1024)
+                    if not part: break
+                    count += len(part)
+                    if count > SIZE: raise RuntimeError("package exceeded size limit")
+                    h.update(part); f.write(part)
+            if count != SIZE or h.hexdigest()!=PACKAGE_SHA:
+                raise RuntimeError("candidate integrity check failed")
+            break
+        except RuntimeError: raise
+        except Exception as e:
+            package.unlink(missing_ok=True)
+            if attempt: raise RuntimeError("private package transfer unavailable: "+type(e).__name__) from None
+            print("retrying private transfer after "+type(e).__name__, flush=True)
+            time.sleep(2)
+    print("PASS: exact private candidate bytes verified", flush=True)
+    spec = importlib.util.spec_from_file_location("verified_download", Path(__file__).with_name("install-ci-ra1.py"))
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    module.download(EXTRACTOR, archive)
+    exe = ROOT / "innoextract.exe"
+    with zipfile.ZipFile(archive) as z:
+        data = z.read("innoextract.exe")
+        if len(data)>4*1024*1024: raise RuntimeError("unexpected extractor")
+        exe.write_bytes(data)
+    env = {k:v for k,v in os.environ.items()
+           if not k.upper().startswith(("BATTLE_","BEX_","GITHUB_","ACTIONS_","RUNNER_"))
+           and k.upper() not in ("GH_TOKEN","GITHUB_TOKEN")}
+    subprocess.run([str(exe),"--extract","--test","--language","chinesesimp","--no-extract-unknown",
+                    "--output-dir",str(ROOT/"unpacked"),str(package)],cwd=ROOT,env=env,
+                   timeout=180,check=True,stdout=subprocess.DEVNULL)
+    game = ROOT/"unpacked/app"
+    for name, expected in FILES.items():
+        if digest(game/name)!=expected: raise RuntimeError("unexpected selected game file: "+name)
+    print("PASS: extracted selected Meteor.exe, renderer and server configuration",flush=True)
+    package.unlink(); archive.unlink(); exe.unlink()
+
+def screen():
+    path=ROOT/"window.png"
+    if not path.is_file():
+        print("No foreground game window image available.");return
+    if path.stat().st_size > 4*1024*1024:
+        raise RuntimeError("private image limit exceeded")
+    with request("/screen",data=path.read_bytes(),content_type="image/png") as r:
+        if r.status!=201: raise RuntimeError("private evidence upload failed")
+    path.unlink()
+    print("PASS: game window evidence returned privately")
+
+if __name__=="__main__":
+    try:
+        if sys.argv[1]=="prepare": prepare()
+        elif sys.argv[1]=="screen": screen()
+        else: raise RuntimeError("unknown operation")
+    except Exception as e:
+        # Never print redirect URLs, bearer tokens or remote request bodies.
+        print("OPEN: "+type(e).__name__+((": "+str(e)) if type(e) is RuntimeError else ""),file=sys.stderr)
+        sys.exit(1)
