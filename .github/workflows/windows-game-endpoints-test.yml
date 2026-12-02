@@ -1,0 +1,36 @@
+name: Windows game endpoint collector
+on:
+  push:
+    branches: ['test/meteor-907-preflight']
+    paths:
+      - '.github/workflows/windows-game-endpoints-test.yml'
+      - 'scripts/collect-windows-game-endpoints.ps1'
+      - 'scripts/test-windows-game-endpoints.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-game-endpoints-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-collector:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Parse collector and exercise native process-owned sockets
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path scripts/collect-windows-game-endpoints.ps1).Path,
+            [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { $errors | Write-Error; exit 1 }
+          python scripts/test-windows-game-endpoints.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
