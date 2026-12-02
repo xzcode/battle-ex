@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -101,6 +102,16 @@ def prepare():
                 raise RuntimeError("candidate integrity check failed")
             break
         except RuntimeError: raise
+        except urllib.error.HTTPError as e:
+            package.unlink(missing_ok=True)
+            status=e.code
+            e.close()
+            # Do not retry access denials, expired/missing objects, or provider
+            # rate limits. Report only the code, never a bearer URL or body.
+            if status not in (408,425,500,502,503,504) or attempt:
+                raise RuntimeError("private package transfer HTTP "+str(status)) from None
+            print("retrying private transfer after HTTP "+str(status),flush=True)
+            time.sleep(2)
         except Exception as e:
             package.unlink(missing_ok=True)
             if attempt: raise RuntimeError("private package transfer unavailable: "+type(e).__name__) from None
