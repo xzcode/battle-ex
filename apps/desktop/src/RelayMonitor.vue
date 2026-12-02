@@ -49,7 +49,7 @@ onBeforeUnmount(()=>{disposed=true;++requestGeneration;if(timer)clearInterval(ti
 </script>
 <template>
  <section class="relay-monitor">
-  <div class="headline"><div><div class="eyebrow">BATTLE EX / NETWORK</div><h1>{{l('Relay monitor','中继节点监控')}}</h1><p class="muted">{{l('Live node counters and minute-level history.','节点实时状态及分钟级流量历史。')}}</p></div><button class="secondary" :disabled="loading" @click="refresh">↻ {{l('Refresh','刷新')}}</button></div>
+  <div class="headline"><div><div class="eyebrow">EX BATTLE / NETWORK</div><h1>{{l('Relay monitor','中继节点监控')}}</h1><p class="muted">{{l('Live node counters and minute-level history.','节点实时状态及分钟级流量历史。')}}</p></div><button class="secondary" :disabled="loading" @click="refresh">↻ {{l('Refresh','刷新')}}</button></div>
   <div v-if="error" class="error" role="alert">{{error}}</div>
   <div class="relay-summary"><div><span>{{l('Configured nodes','已配置节点')}}</span><strong>{{nodes.length}}</strong></div><div><span>{{l('Online nodes','在线节点')}}</span><strong>{{online}}</strong></div><div><span>{{l('Reported connections','上报连接数')}}</span><strong>{{active}}</strong></div></div>
   <div class="relay-monitor-panel"><div class="panel-title">{{l('Nodes','节点列表')}} <small class="muted">{{updated?new Date(updated).toLocaleTimeString():'—'}}</small></div>

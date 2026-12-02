@@ -28,7 +28,7 @@ def digest(path):
 def main():
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_OS") != "Windows"
-            or os.environ.get("GITHUB_REPOSITORY") != "xzcode/battle-ex"
+            or os.environ.get("GITHUB_REPOSITORY") != "xzcode/ex-battle"
             or os.environ.get("GITHUB_REF") != "refs/heads/master"
             or os.environ.get("BATTLE_DUAL_MODE") != "hlds"
             or os.environ.get("BATTLE_DUAL_ROLE") != "a"):

@@ -2,7 +2,7 @@
 
 ## Product ownership
 
-Battle EX owns identity, lobby, rooms, game adapters, chat and trusted result policy. Network Core EX owns encrypted packet transport. A public room is discoverable, not an unrestricted network. Private invitation tokens authorize admission only; they are never peer keys or relay leases.
+EX Battle owns identity, lobby, rooms, game adapters, chat and trusted result policy. Network Core EX owns encrypted packet transport. A public room is discoverable, not an unrestricted network. Private invitation tokens authorize admission only; they are never peer keys or relay leases.
 
 ## Lifecycle
 
@@ -13,7 +13,7 @@ Battle EX owns identity, lobby, rooms, game adapters, chat and trusted result po
 
 ## Network adapter (M2 design and development implementation)
 
-After authenticated room admission, the Battle control plane maps members to enrolled device identity and WireGuard public keys, allocates unique per-room IPv4 overlay addresses, and compiles an authoritative snapshot keyed by the room's network ID and membership revision. A Go sidecar consumes that snapshot via authenticated IPC and uses Network Core EX's engine API. Product-issued relay leases bind node, network, flow, peer identities and expiry. Separate issuers for Battle EX and Network EX. Never accept peer lists, relay issuer keys, room IDs or identity as proof merely because the client supplied them.
+After authenticated room admission, the Battle control plane maps members to enrolled device identity and WireGuard public keys, allocates unique per-room IPv4 overlay addresses, and compiles an authoritative snapshot keyed by the room's network ID and membership revision. A Go sidecar consumes that snapshot via authenticated IPC and uses Network Core EX's engine API. Product-issued relay leases bind node, network, flow, peer identities and expiry. Separate issuers for EX Battle and Network EX. Never accept peer lists, relay issuer keys, room IDs or identity as proof merely because the client supplied them.
 
 On leave, kick, logout, expiry or room deletion, stop refreshing leases and promptly publish a revoked snapshot; remove peers, invalidate membership and stop/reconfigure local overlay when applicable. Revision gaps trigger resync; outdated snapshots cannot reauthorize a revoked device. An offline/stale peer must fail closed at its bounded authorization expiry. This requires actual integration and negative tests; a room ID alone does not enforce isolation. No subnet exports or arbitrary broadcast by default.
 

@@ -82,7 +82,7 @@ jobs:
           [IO.File]::WriteAllText((Join-Path $out.FullName 'SHA256SUMS'), ($sums -join "`n") + "`n")
       - uses: actions/upload-artifact@v4
         with:
-          name: battle-ex-windows-x64
+          name: ex-battle-windows-x64
           path: artifacts/windows-desktop/
           if-no-files-found: error
           retention-days: 14
@@ -103,7 +103,7 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: battle-ex-windows-x64
+          name: ex-battle-windows-x64
           path: artifacts/windows-desktop
       - name: Verify install, native startup and uninstall
         shell: pwsh

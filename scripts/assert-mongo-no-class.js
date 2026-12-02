@@ -1,4 +1,4 @@
-// Read-only regression for the disposable Battle EX test database.
+// Read-only regression for the disposable EX Battle test database.
 // Check field names recursively, including array entries and the legacy
 // authority_state JSON payload. Never print document contents or secrets.
 function rejectClass(value, collection) {

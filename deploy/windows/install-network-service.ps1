@@ -64,7 +64,7 @@ try {
         $fileAcl.SetOwner($adminSid)
         Set-Acl -LiteralPath $file -AclObject $fileAcl
     }
-    $null=New-Service -Name $name -DisplayName 'Battle EX Network Service' -BinaryPathName ('"{0}" --windows-service' -f $exe) -StartupType Automatic
+    $null=New-Service -Name $name -DisplayName 'EX Battle Network Service' -BinaryPathName ('"{0}" --windows-service' -f $exe) -StartupType Automatic
     Start-Service -Name $name
     $svc=Get-Service -Name $name
     $svc.WaitForStatus('Running',[TimeSpan]::FromSeconds(20))

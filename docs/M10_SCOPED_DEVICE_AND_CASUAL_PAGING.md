@@ -3,9 +3,9 @@
 Superseded for deployment by [schema-7 device key ownership and ranked selection](M10_SCOPED_DEVICE_AND_RANKED_INDEX.md). The schema-6 behavior below is the historical baseline.
 
 The exact schema-6 baseline a9a9fbd4a33de4df66acdd0a517730745ba94d3c passed
-[platform business acceptance](https://github.com/xzcode/battle-ex/actions/runs/46331475246),
-[Windows desktop/installer acceptance](https://github.com/xzcode/battle-ex/actions/runs/46331475226)
-and [native Windows network acceptance](https://github.com/xzcode/battle-ex/actions/runs/46331475209).
+[platform business acceptance](https://github.com/xzcode/ex-battle/actions/runs/46331475246),
+[Windows desktop/installer acceptance](https://github.com/xzcode/ex-battle/actions/runs/46331475226)
+and [native Windows network acceptance](https://github.com/xzcode/ex-battle/actions/runs/46331475209).
 These are previous-commit records, not real commercial-game certification.
 
 ## Network projections and device disconnect

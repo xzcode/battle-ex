@@ -1,5 +1,5 @@
 # Build the upstream headless client and dedicated server for the disposable
-# G3 fixture. No game binaries/assets are added to Battle EX or its releases.
+# G3 fixture. No game binaries/assets are added to EX Battle or its releases.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:BATTLE_DUAL_MODE -notin @('game','game-ice')) {
     throw 'This build is restricted to the disposable Windows game CI.'

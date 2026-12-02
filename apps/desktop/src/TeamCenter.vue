@@ -56,7 +56,7 @@ onBeforeUnmount(()=>{disposed=true;++generation;if(timer)clearInterval(timer)})
 </script>
 <template>
  <section class="competition-page archive-page">
-  <div class="headline"><div><div class="eyebrow">BATTLE EX / TEAMS</div><h1>{{l('Teams','战队')}}</h1><p class="muted">{{l('Create a team, recruit players and manage its roster.','创建战队、招募成员并管理队伍。')}}</p></div><button class="primary" :disabled="!!mine||busy" @click="openForm('create')">{{l('Create team','创建战队')}}</button></div>
+  <div class="headline"><div><div class="eyebrow">EX BATTLE / TEAMS</div><h1>{{l('Teams','战队')}}</h1><p class="muted">{{l('Create a team, recruit players and manage its roster.','创建战队、招募成员并管理队伍。')}}</p></div><button class="primary" :disabled="!!mine||busy" @click="openForm('create')">{{l('Create team','创建战队')}}</button></div>
   <div v-if="error" class="error" role="alert">{{error}}</div><div v-if="notice" class="game-notice" role="status">{{notice}}</div>
   <div class="game-note" v-if="mine"><strong>[{{mine.tag}}] {{mine.name}}</strong> · {{mine.members.length}} {{l('members','位成员')}} <button class="link" @click="select(mine.id)">{{l('My team','我的战队')}}</button></div>
   <form v-if="form" class="competition-table-panel archive-inset" @submit.prevent="save">

@@ -168,7 +168,7 @@ func runNativeGameFixture(t *testing.T, role, localIP, remoteIP, nonce string, b
 	var observed time.Duration
 	var messages int
 	if role == "a" {
-		rule := "Battle EX G3 private Teeworlds"
+		rule := "EX Battle G3 private Teeworlds"
 		args := []string{"advfirewall", "firewall", "add", "rule", "name=" + rule, "dir=in", "action=allow",
 			"protocol=UDP", "localport=8303", "localip=" + localIP, "remoteip=" + remoteIP, "profile=any"}
 		if out, err := exec.Command("netsh", args...).CombinedOutput(); err != nil {

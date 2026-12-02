@@ -408,7 +408,7 @@ impl GameLibrary {
         #[cfg(windows)]
         {
             if windows::elevated()? {
-                return Err("Run Battle EX as a normal user to launch a game. Elevated game launches are not supported.".into());
+                return Err("Run EX Battle as a normal user to launch a game. Elevated game launches are not supported.".into());
             }
             let mut state = self.0.lock().map_err(|_| "Game state unavailable")?;
             let r = state.entry(id.into()).or_default();

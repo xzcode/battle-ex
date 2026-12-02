@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: battle-ex-windows-x64
+          name: ex-battle-windows-x64
           path: artifacts/windows-desktop
       - name: Create draft, not a public release
         env:
@@ -46,6 +46,6 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
           (cd artifacts/windows-desktop && sha256sum -c SHA256SUMS)
           gh release create "$TAG" --target "$COMMIT" --draft --prerelease \
-            --title "Battle EX $TAG (development candidate)" \
+            --title "EX Battle $TAG (development candidate)" \
             --notes "Unsigned Windows desktop artifacts. Native synthetic network acceptance passed in CI. Actual commercial-game compatibility, separate privileged service provisioning and owner license approval remain release gates. Do not publish as a stable release." \
             artifacts/windows-desktop/*

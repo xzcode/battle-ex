@@ -49,7 +49,7 @@ func startHLDSConsole(root, localIP, name string) (*hldsProcess, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Do not expose Battle EX bearer tokens or workflow credentials.
+	// Do not expose EX Battle bearer tokens or workflow credentials.
 	var env []string
 	for _, item := range os.Environ() {
 		key, _, _ := strings.Cut(item, "=")
@@ -333,7 +333,7 @@ func runHLDSFixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier
 				t.Fatalf("official install missing %s", path)
 			}
 		}
-		rule := "Battle EX G4 private CS16 HLDS"
+		rule := "EX Battle G4 private CS16 HLDS"
 		args := []string{"advfirewall", "firewall", "add", "rule", "name=" + rule, "dir=in", "action=allow",
 			"protocol=UDP", "localport=27015", "localip=" + localIP, "remoteip=" + localIP + "," + remoteIP, "profile=any"}
 		if out, err := exec.Command("netsh", args...).CombinedOutput(); err != nil {

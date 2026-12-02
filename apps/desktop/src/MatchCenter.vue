@@ -81,7 +81,7 @@ onBeforeUnmount(()=>{disposed=true;++generation;if(timer)clearInterval(timer)})
 </script>
 <template>
  <section class="competition-page archive-page">
-  <div class="headline"><div><div class="eyebrow">BATTLE EX / MATCH CENTER</div><h1>{{l('Match center','比赛中心')}}</h1><p class="muted">{{l('Match details, consented live status and local replay archives.','比赛详情、双方同意的实时赛况及本地录像归档。')}}</p></div><button class="secondary" :disabled="busy" @click="refresh">↻ {{l('Refresh','刷新')}}</button></div>
+  <div class="headline"><div><div class="eyebrow">EX BATTLE / MATCH CENTER</div><h1>{{l('Match center','比赛中心')}}</h1><p class="muted">{{l('Match details, consented live status and local replay archives.','比赛详情、双方同意的实时赛况及本地录像归档。')}}</p></div><button class="secondary" :disabled="busy" @click="refresh">↻ {{l('Refresh','刷新')}}</button></div>
   <div v-if="error" class="error" role="alert">{{error}}</div><div v-if="notice" class="game-notice" role="status">{{notice}}</div>
   <div class="competition-table-panel"><div class="competition-tabs"><button :class="{active:tab==='history'}" @click="switchTab('history')">{{l('Match archive','比赛档案')}}</button><button :class="{active:tab==='live'}" @click="switchTab('live')">{{l('Live status','实时赛况')}}</button><button :class="{active:tab==='library'}" @click="switchTab('library')">{{l('Replay library','本地录像库')}}</button></div>
    <template v-if="tab==='history'">

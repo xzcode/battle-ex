@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 HERE = pathlib.Path(__file__).resolve().parent
 with patch.dict(os.environ, {
     "GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux",
-    "GITHUB_REPOSITORY": "xzcode/battle-ex", "GITHUB_REF": "refs/heads/master",
+    "GITHUB_REPOSITORY": "xzcode/ex-battle", "GITHUB_REF": "refs/heads/master",
     "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": "a" * 40,
     "BATTLE_DUAL_MODE": "relay",
 }):

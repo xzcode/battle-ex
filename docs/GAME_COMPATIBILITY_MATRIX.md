@@ -9,7 +9,7 @@ peer. It does not establish two native Windows game clients.
 The Dual Windows native peer acceptance workflow runs two separate
 windows-2025 jobs and one disposable Ubuntu coordinator per fixture mode. Each Windows
 job installs the actual network service and verified official Wintun DLL.
-Both join a private fixture room on the real Battle EX authority. Native
+Both join a private fixture room on the real EX Battle authority. Native
 TCP/UDP sockets send and receive unique application payloads, five round
 trips each in both directions, using the shared encrypted WSS relay. The
 test checks the remote peer identity, local virtual IP, active relay,
@@ -51,7 +51,7 @@ database, domain, GitHub PAT or repository secrets.
 No licensed commercial game clients are downloaded or distributed by
 these tests. G4 obtains only Valve's anonymously distributed official
 HLDS dedicated server on a disposable runner; game files are never
-published as CI artifacts or included in Battle EX distributions. A successful network result is not a game compatibility
+published as CI artifacts or included in EX Battle distributions. A successful network result is not a game compatibility
 certificate. Quick Tunnel availability and latency are not production
 performance metrics. Preserve the previous single-VM standard-user
 pipe ACL acceptance; the dual-VM fixture uses the disposable runner's
@@ -59,7 +59,7 @@ existing account and does not claim a second standard-user ACL test.
 
 ## First dual-run evidence (2026-11-30)
 
-[Run 46350652271](https://github.com/xzcode/battle-ex/actions/runs/46350652271):
+[Run 46350652271](https://github.com/xzcode/ex-battle/actions/runs/46350652271):
 both independent Windows jobs installed the SCM service and reported
 a real Wintun overlay IP. Both immediately failed TCP listener binding
 with WSAEADDRNOTAVAIL. IP enumeration does not establish Winsock readiness.
@@ -72,7 +72,7 @@ are still open until a subsequent real runner passes.
 
 ## Second dual-run infrastructure failure (2026-11-30)
 
-[Run 46361692990](https://github.com/xzcode/battle-ex/actions/runs/46361692990)
+[Run 46361692990](https://github.com/xzcode/ex-battle/actions/runs/46361692990)
 built the coordinator and both native Windows agents. The temporary
 cloudflared process exited before the HTTPS endpoint was published.
 Neither Windows peer reached the native socket test. This does not
@@ -93,17 +93,17 @@ broadcast reception and game compatibility still require runner evidence.
 
 ## Third dual-run evidence: G1 passed (2026-11-30)
 
-[Run 46363908338](https://github.com/xzcode/battle-ex/actions/runs/46363908338)
+[Run 46363908338](https://github.com/xzcode/ex-battle/actions/runs/46363908338)
 on commit 97fda945d2e6dc9ea15cc4e94fcfab1bc97379ca completed all
 three jobs successfully. The two Windows peers reported:
 
-- [A](https://github.com/xzcode/battle-ex/actions/runs/46363908338/job/141665037748):
+- [A](https://github.com/xzcode/ex-battle/actions/runs/46363908338/job/141665037748):
   SCM/Wintun, native TCP and UDP listeners bound in 1.517 seconds,
   five TCP/UDP round trips, directed broadcast reception, membership
   revocation and local virtual address removal.
-- [B](https://github.com/xzcode/battle-ex/actions/runs/46363908338/job/141665037450):
+- [B](https://github.com/xzcode/ex-battle/actions/runs/46363908338/job/141665037450):
   equivalent acceptance, listener bind in 3 milliseconds.
-- [Coordinator](https://github.com/xzcode/battle-ex/actions/runs/46363908338/job/141665037680):
+- [Coordinator](https://github.com/xzcode/ex-battle/actions/runs/46363908338/job/141665037680):
   the bounded tunnel retry recovered from a first startup failure;
   both independent peers recorded completion.
 
@@ -153,10 +153,10 @@ disagreement between direct results.
 
 ## G2 actual Windows direct/fallback evidence (2026-11-30)
 
-[Run 46382039700](https://github.com/xzcode/battle-ex/actions/runs/46382039700),
+[Run 46382039700](https://github.com/xzcode/ex-battle/actions/runs/46382039700),
 commit 12f65bcd4903ef26a854356b30dc6775437c3cb5: all six jobs passed.
-Both [ICE peer A](https://github.com/xzcode/battle-ex/actions/runs/46382039700/job/141723204512)
-and [ICE peer B](https://github.com/xzcode/battle-ex/actions/runs/46382039700/job/141723204660)
+Both [ICE peer A](https://github.com/xzcode/ex-battle/actions/runs/46382039700/job/141723204512)
+and [ICE peer B](https://github.com/xzcode/ex-battle/actions/runs/46382039700/job/141723204660)
 selected ICE on the first attempt, observed server-reflexive candidates,
 and completed 5/5 TCP and UDP application round trips after the data
 relay process was stopped, with actual direct transmit and receive
@@ -164,7 +164,7 @@ counters increasing. Both completed fresh TCP and UDP round trips after
 the coordinator restored data relay and terminated the separate ICE
 signaling process; both reported directed broadcast reception, room
 revocation and native virtual address removal.
-The [ICE coordinator](https://github.com/xzcode/battle-ex/actions/runs/46382039700/job/141723204632)
+The [ICE coordinator](https://github.com/xzcode/ex-battle/actions/runs/46382039700/job/141723204632)
 confirmed each process transition and both strict gates. Forced relay
 regression also passed. This verifies the particular GitHub Runner
 network environment, not every residential NAT or long-duration match.
@@ -178,7 +178,7 @@ option builds the genuine native client without graphics and the
 dedicated server. Code, map and other asset licenses remain upstream
 (including the code's zlib-style license and the asset licenses);
 the game is built on ephemeral Windows jobs and is not bundled in
-Battle EX binaries, installers, releases, or uploaded as an artifact.
+EX Battle binaries, installers, releases, or uploaded as an artifact.
 
 A separate game-mode coordinator uses a private custom-game room and
 forced WSS relay, with no Warcraft-specific broadcast profile. Both
@@ -193,7 +193,7 @@ ephemeral game's loopback external console to check the player list and
 send two distinct actual in-game chat messages; B must receive both
 without leaving the game, with at least 15 seconds between messages
 on the host. This proves a sustained actual game protocol session, not
-just a connection or synthetic UDP echo. Both then leave the Battle EX
+just a connection or synthetic UDP echo. Both then leave the EX Battle
 room and validate native address cleanup.
 
 The G1/G2 broadcast checks remain independent. In game mode
@@ -206,7 +206,7 @@ before this gate can be marked passed.
 
 ## G3 first run and Windows unicast route candidate (2026-12-01)
 
-[Run 46478453628](https://github.com/xzcode/battle-ex/actions/runs/46478453628)
+[Run 46478453628](https://github.com/xzcode/ex-battle/actions/runs/46478453628)
 passed all six G1/G2 jobs. Both G3 Windows jobs built the pinned upstream
 Teeworlds server/client and established their native adapters and bound
 TCP/UDP listeners, but both timed out on TCP echo before starting the
@@ -228,17 +228,17 @@ The G3 test requires a connected /24 with no discovery codec and still
 requires all five native TCP/UDP exchanges before running the real
 game. On failure it records both transport outcomes, handshake/relay
 counters and bounded dedicated-interface/peer-route diagnostics.
-Upstream game processes do not inherit Battle EX or GitHub credentials;
+Upstream game processes do not inherit EX Battle or GitHub credentials;
 game failure diagnostics are bounded and redact the fixture secrets.
 Core policy/guard/discovery/protocol tests, Windows tunnel cross-compile,
-Battle EX Go tests/vet, Windows agent and test cross-compile, and six
+EX Battle Go tests/vet, Windows agent and test cross-compile, and six
 coordinator tests passed locally. Native G3 rerun is required before
 claiming the route candidate fixes the observed problem. No commercial
 game compatibility, production deployment or release is implied.
 
 ## G3 actual game session acceptance (2026-12-01)
 
-[Run 46559200575](https://github.com/xzcode/battle-ex/actions/runs/46559200575),
+[Run 46559200575](https://github.com/xzcode/ex-battle/actions/runs/46559200575),
 commit c6471444d6622cdadeac092f6e9cfa27680bf651, completed all nine jobs
 successfully, including the six G1/G2 regression jobs. Both G3 Windows
 peers built the pinned unmodified upstream Teeworlds client and server,
@@ -249,9 +249,9 @@ dm1, and the native headless client received valid game snapshots and
 two real game chat messages. Both peers revoked membership and removed
 the native virtual address on leave.
 
-Evidence: [host A](https://github.com/xzcode/battle-ex/actions/runs/46559200575/job/142341980065),
-[client B](https://github.com/xzcode/battle-ex/actions/runs/46559200575/job/142341979859),
-[coordinator](https://github.com/xzcode/battle-ex/actions/runs/46559200575/job/142341979837).
+Evidence: [host A](https://github.com/xzcode/ex-battle/actions/runs/46559200575/job/142341980065),
+[client B](https://github.com/xzcode/ex-battle/actions/runs/46559200575/job/142341979859),
+[coordinator](https://github.com/xzcode/ex-battle/actions/runs/46559200575/job/142341979837).
 The Windows connected-room candidate is now proven for this fixture;
 the original /32 timeout alone did not conclusively establish its cause.
 
@@ -293,7 +293,7 @@ installations and authorization; they are not replaced by Teeworlds.
 
 ## G7 short live-game continuity acceptance (2026-12-01)
 
-[Run 46562829604](https://github.com/xzcode/battle-ex/actions/runs/46562829604),
+[Run 46562829604](https://github.com/xzcode/ex-battle/actions/runs/46562829604),
 commit 1eaa852bc9b72f85619ce7cf576e5f42956874c1, passed all twelve jobs.
 Both native Teeworlds peers completed actual game traffic with WSS
 data relay stopped and ICE counters increasing, then restored WSS and
@@ -302,9 +302,9 @@ remained in STATE_ONLINE and received seven distinct game messages;
 the host recorded exactly one player entry. Four fresh fallback
 messages spanned 122.0 coordinator-observed seconds. Both peers
 completed membership withdrawal and virtual address removal.
-Evidence: [host](https://github.com/xzcode/battle-ex/actions/runs/46562829604/job/142354358437),
-[client](https://github.com/xzcode/battle-ex/actions/runs/46562829604/job/142354358702),
-[coordinator](https://github.com/xzcode/battle-ex/actions/runs/46562829604/job/142354358856).
+Evidence: [host](https://github.com/xzcode/ex-battle/actions/runs/46562829604/job/142354358437),
+[client](https://github.com/xzcode/ex-battle/actions/runs/46562829604/job/142354358702),
+[coordinator](https://github.com/xzcode/ex-battle/actions/runs/46562829604/job/142354358856).
 This is the short stability gate, not a multi-hour soak or a claim
 of zero packet loss or universal NAT compatibility.
 
@@ -346,7 +346,7 @@ No commercial game client license has been obtained by this fixture.
 
 ## G4 first native attempt (2026-12-01)
 
-[Run 46585858922](https://github.com/xzcode/battle-ex/actions/runs/46585858922)
+[Run 46585858922](https://github.com/xzcode/ex-battle/actions/runs/46585858922)
 on commit 3f6426815565ff9d29492f33e706105ad003b45c verified official
 SteamCMD app 90/cstrike installation on the actual Windows host,
 including build ID 15961496, HLDS executable, game DLL and de_dust2.
@@ -379,7 +379,7 @@ commercial gameplay claim.
 
 ## G4 second native attempt (2026-12-01)
 
-[Run 46590187952](https://github.com/xzcode/battle-ex/actions/runs/46590187952),
+[Run 46590187952](https://github.com/xzcode/ex-battle/actions/runs/46590187952),
 commit 43b86d26975202c59de85aa92b612b430229a7d8, again installed the
 official Windows HLDS package. Both Windows peers passed five real
 TCP/UDP round trips in the signed cs16 overlay room. The fresh-console
@@ -418,7 +418,7 @@ third native CI run is needed to establish the remote HLDS result.
 
 ## G4 third native attempt (2026-12-01)
 
-[Run 46591581839](https://github.com/xzcode/battle-ex/actions/runs/46591581839),
+[Run 46591581839](https://github.com/xzcode/ex-battle/actions/runs/46591581839),
 commit bb871111e0b96c7a7913b21b85b7a45730b88d2f, again installed and
 launched stock HLDS. The host passed the exact same-address/UDP 27015
 self-echo before engine startup and verified the real game listener.
@@ -461,7 +461,7 @@ cross-compilation do not establish the new CI outcomes.
 
 ## G4 fourth native attempt (2026-12-01)
 
-[Run 46597010968](https://github.com/xzcode/battle-ex/actions/runs/46597010968),
+[Run 46597010968](https://github.com/xzcode/ex-battle/actions/runs/46597010968),
 commit 9e0a2bb1d07488c015da5f01ce6f43d78eecd1e9:
 all twelve relay, ICE, game and game-ICE jobs passed. The live game
 completed seven messages without reconnecting, including 121.7 seconds
@@ -507,7 +507,7 @@ passed locally. The new native result remains pending.
 
 ## G4 fifth native attempt: dedicated-server acceptance passed (2026-12-01)
 
-[Run 46598990926](https://github.com/xzcode/battle-ex/actions/runs/46598990926),
+[Run 46598990926](https://github.com/xzcode/ex-battle/actions/runs/46598990926),
 commit e96b6a61392dd1a0b4a007e18c712db3ab031fee, passed all three HLDS
 jobs. Valve SteamCMD anonymously installed app 90/cstrike, build
 15961496, and all recorded runtime DLLs came from the server depot.
@@ -522,9 +522,9 @@ and removed their virtual IPs. The separate 127.0.0.1 HLDS query
 diagnostic remained OPEN (exact listener, post-map marker observed,
 no response); this is not the same as the passing overlay self-query.
 
-Evidence: [host](https://github.com/xzcode/battle-ex/actions/runs/46598990926/job/142475135373),
-[remote peer](https://github.com/xzcode/battle-ex/actions/runs/46598990926/job/142475135589),
-[coordinator](https://github.com/xzcode/battle-ex/actions/runs/46598990926/job/142475135359).
+Evidence: [host](https://github.com/xzcode/ex-battle/actions/runs/46598990926/job/142475135373),
+[remote peer](https://github.com/xzcode/ex-battle/actions/runs/46598990926/job/142475135589),
+[coordinator](https://github.com/xzcode/ex-battle/actions/runs/46598990926/job/142475135359).
 Removing -nomaster and correcting GoldSrc's command-line parsing
 together resolved the observed overlay A2S failure in this run.
 The two changes were not independently A/B tested, so the exact
@@ -580,7 +580,7 @@ Red Alert 1 was released as freeware in 2008. The first Red Alert-series
 fixture uses the free multiplayer package published on
 https://cncnet.org/red-alert (Funky\'s client / Multiplayer + Skirmish).
 It does not use a Red Alert 2 download, an OpenRA recreation, or a
-modified Battle EX copy of the game. The package was downloaded and
+modified EX Battle copy of the game. The package was downloaded and
 extracted on the isolated development host; its full package hash,
 original RA95 spawner binary, compatibility renderer, game data and
 Middle Mayhem (2) map were verified. Only a noncommercial, private
@@ -629,7 +629,7 @@ removed after verification. The first native RA1 result is pending.
 
 ## G6A first native attempt (2026-12-01)
 
-[Run 46644433647](https://github.com/xzcode/battle-ex/actions/runs/46644433647)
+[Run 46644433647](https://github.com/xzcode/ex-battle/actions/runs/46644433647)
 on commit 9d66ac3e05e450527a76d3861bb6c5fe97396566: both Windows
 runners obtained the reviewed package and extractor, then failed at the
 spawn.xdp component checksum. No game process or native match was run;
@@ -638,7 +638,7 @@ A fresh independent extraction of the identical SHA-256-pinned
 installer using the pinned Linux innoextract 1.9 binary confirmed
 a transcription error in the expected spawn.xdp SHA-256 (fc6eb9
 instead of fc6bb9). This was not evidence of different Windows game
-data or a Battle EX network failure. The platform-independent
+data or a EX Battle network failure. The platform-independent
 verify_game_components routine was exercised against all seven actual
 extracted components; all matched after correction. The second
 native run retains every package/component checksum and now reports
@@ -647,7 +647,7 @@ modified, repackaged, or committed.
 
 ## G6A second native attempt (2026-12-01)
 
-[Run 46673108002](https://github.com/xzcode/battle-ex/actions/runs/46673108002),
+[Run 46673108002](https://github.com/xzcode/ex-battle/actions/runs/46673108002),
 commit 7e5901a48fce7c52be9a25afc32ff009046112a1, passed the pinned
 freeware package, extractor and all seven game-component hash checks on
 both Windows runners. Both signed private-room peers installed the
@@ -687,7 +687,7 @@ Local Go Test/Go Vet, address-boundary and filter-equivalence tests,
 
 ## G6A third native attempt
 
-[Run 46675716015](https://github.com/xzcode/battle-ex/actions/runs/46675716015),
+[Run 46675716015](https://github.com/xzcode/ex-battle/actions/runs/46675716015),
 commit 944cb24c10efd4f35dfda6056f70f52c380ba5d5: both Windows peers
 passed the package/component hash checks, actual SCM/Wintun adapter,
 and five real TCP/UDP round trips through forced WSS. The two IPv4
@@ -721,7 +721,7 @@ gates remain unchanged.
 ## G6A fourth native attempt, retry and fifth candidate
 
 The first attempt of
-[run 46679039701](https://github.com/xzcode/battle-ex/actions/runs/46679039701)
+[run 46679039701](https://github.com/xzcode/ex-battle/actions/runs/46679039701)
 was blocked by three bounded temporary HTTPS tunnel startup failures.
 Attempt 2 reached the actual native network and game-firewall preflight:
 both Windows runners verified all game components, native SCM/Wintun,
@@ -772,7 +772,7 @@ https://learn.microsoft.com/windows/win32/api/fwpmu/nf-fwpmu-fwpmfiltergetbykey0
 
 ## G6A fifth native attempt and downloader resilience follow-up
 
-[Run 46686127528](https://github.com/xzcode/battle-ex/actions/runs/46686127528)
+[Run 46686127528](https://github.com/xzcode/ex-battle/actions/runs/46686127528)
 on commit 81439f7283c1988836089dba3f1ba4e3d62e0883: both Windows
 runners independently passed the native x64 WFP ABI check and four
 real create/readback/close cycles. All eight cycles confirmed that
@@ -786,7 +786,7 @@ the redirected download returned HTTP 618 (jwt:expired). Runner B
 passed native preflight again. The coordinator correctly stopped
 on unavailable peer setup. No RA1 game process was launched.
 
-The separate [full native regression run 46686127213](https://github.com/xzcode/battle-ex/actions/runs/46686127213)
+The separate [full native regression run 46686127213](https://github.com/xzcode/ex-battle/actions/runs/46686127213)
 completed all 15 jobs successfully (relay, ICE, Teeworlds,
 Teeworlds live-path transition and official HLDS). This does not
 establish a Red Alert 1 match result.
@@ -810,18 +810,18 @@ RA1 match remains OPEN pending a successful fixture run.
 
 ## G6A sixth native attempt and seventh candidate (2026-12-02)
 
-[Run 46688210747](https://github.com/xzcode/battle-ex/actions/runs/46688210747) on the preceding master commit passed the pinned download, extraction, native WFP preflight, private connected /24 and five native TCP/UDP round trips on both runners. Both game processes were launched after the scoped firewall checks, but each timed out waiting for the actual process to own the intended UDP 1234 listener. No synchronized match passed. This does not establish the cause of the game startup failure.
+[Run 46688210747](https://github.com/xzcode/ex-battle/actions/runs/46688210747) on the preceding master commit passed the pinned download, extraction, native WFP preflight, private connected /24 and five native TCP/UDP round trips on both runners. Both game processes were launched after the scoped firewall checks, but each timed out waiting for the actual process to own the intended UDP 1234 listener. No synchronized match passed. This does not establish the cause of the game startup failure.
 
 The seventh candidate retains the hash-pinned freeware distribution, scoped firewall policy, exact native listener gate and timed replay/traffic requirements. An independent extraction of the pinned package confirmed the shipped ddraw.ini defaults (including handlemouse=true and noactivateapp=false). Instead of replacing the entire file, only the three global rendering options are adjusted for windowed GDI, preserving the distribution's other settings. The stock freeware configuration already provides its own CD mode; the startup now passes only the upstream -SPAWN argument. These are candidate changes, not a proven root-cause fix. A bounded read-only failure snapshot records the actual process's window category, responsiveness, session IDs, interactivity, DirectDraw module observation and PID-scoped TCP/UDP local ports/address classes, without logging window text, remote IPs or game assets. The local RA1 Go tests passed; actual Windows acceptance still requires the next CI run.
 
 ## G6A seventh native attempt and eighth diagnostic candidate (2026-12-02)
 
-[Run 46799460199](https://github.com/xzcode/battle-ex/actions/runs/46799460199) reached the actual RA1 process launch on both Windows runners after the native TCP/UDP and scoped firewall checks. Both timed out at the game-owned UDP 1234 listener gate. Each failure snapshot reported an interactive, responding Red Alert window in the runner session with no TCP or UDP endpoints. Cleanup completed on both peers. There is no certified synchronized match.
+[Run 46799460199](https://github.com/xzcode/ex-battle/actions/runs/46799460199) reached the actual RA1 process launch on both Windows runners after the native TCP/UDP and scoped firewall checks. Both timed out at the game-owned UDP 1234 listener gate. Each failure snapshot reported an interactive, responding Red Alert window in the runner session with no TCP or UDP endpoints. Cleanup completed on both peers. There is no certified synchronized match.
 
 Static inspection of the same hash-pinned freeware package verified that the original engine is PE32, imports DDRAW.dll and WSOCK32.dll, and contains the upstream -SPAWN and SPAWN.INI strings. The previous PowerShell module snapshot was not a reliable cross-bitness observation; it does not establish that DirectDraw was absent. The eighth candidate uses native Toolhelp snapshots with the WOW64 module flag to distinguish the installed fixture-local renderer, a different loaded module, absence, and query failure. A bounded, read-only PID-scoped window inspection classifies known startup dialog messages without publishing raw text or capturing screenshots. The spawn.ini snapshot detects file modification, not proof of parsing. Native preflight tests the module enumeration and config-change detector; portable tests cover the message categories. Local Go tests, Windows x64 test cross-compilation and Windows vet passed. Game launch settings, firewall isolation, and all actual match acceptance gates are unchanged. The root cause and native RA1 match remain OPEN pending evidence from the next runner execution.
 
 ## G6A eighth attempt and isolated startup comparison (2026-12-02)
 
-[Run 46800855647](https://github.com/xzcode/battle-ex/actions/runs/46800855647) passed both native WFP preflights, both peers' connected /24 and five TCP/UDP round trips, and the scoped game firewall checks. Both games timed out at the UDP 1234 ownership gate. Both native snapshots reported the fixture-local DirectDraw DLL, Winsock observed, two visible windows, one dialog, and unchanged spawn.ini. The dialog content was not identified. This proves neither successful spawn.ini parsing nor a render failure; native gameplay remains OPEN. Cleanup passed on both peers.
+[Run 46800855647](https://github.com/xzcode/ex-battle/actions/runs/46800855647) passed both native WFP preflights, both peers' connected /24 and five TCP/UDP round trips, and the scoped game firewall checks. Both games timed out at the UDP 1234 ownership gate. Both native snapshots reported the fixture-local DirectDraw DLL, Winsock observed, two visible windows, one dialog, and unchanged spawn.ini. The dialog content was not identified. This proves neither successful spawn.ini parsing nor a render failure; native gameplay remains OPEN. Cleanup passed on both peers.
 
 The next experiment is a separate Windows startup-only workflow, not a fourth mode of the dual-peer network coordinator. It downloads and checks the same pinned freeware installer, creates separate disposable copies, compares the current windowed GDI candidate with windowed automatic renderer selection if GDI does not reach the game-owned IPv4 UDP 1234 gate, and logs bounded game-PID-owned dialog captions with redaction of paths, addresses and long tokens. Exact executable-scoped IPv4 deny rules and dynamic IPv6 deny filters are installed and verified before each launch; no real remote peer, overlay room, public tunnel, gameplay input or game-file upload is involved. The two private spawn addresses are inert configuration values, not assigned interfaces or real peers. Success means only that the actual game reaches the owned socket stage in this isolated environment. A failure can still reflect the isolated environment; neither result certifies LAN discovery, joining or actual multiplayer. Cleanup always stops the exact game processes and removes only the fixture directories/rules. Windows cross-compilation, Windows vet and portable RA1 tests passed. The isolated native run is pending. The existing dual-peer workflow and all acceptance gates are unchanged.

@@ -65,7 +65,7 @@ pub fn choose(ext: &str, save: Option<&str>) -> Result<Option<PathBuf>, String> 
     Ok(Some(PathBuf::from(OsString::from_wide(&buffer[..len]))))
 }
 pub fn confirm_remove(name: &str) -> bool {
-    let title = wide("Battle EX");
+    let title = wide("EX Battle");
     let text=wide(&format!("Remove this local archive copy? The original game file is not deleted.\n删除本地归档副本？不会删除游戏原始文件。\n\n{name}"));
     unsafe {
         MessageBoxW(

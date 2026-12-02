@@ -16,7 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// This fixture never creates a Battle EX room or public tunnel. Both IP
+// This fixture never creates a EX Battle room or public tunnel. Both IP
 // families are denied to the exact disposable game image before launch.
 // The addresses in spawn.ini are inert test values; no remote peer exists.
 func ra1StartupIPv4Block(t *testing.T, exe, variant string) {
@@ -263,7 +263,7 @@ func TestRA1IsolatedStartup(t *testing.T) {
 		t.Skip("explicit isolated startup fixture only")
 	}
 	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_OS") != "Windows" ||
-		os.Getenv("GITHUB_REPOSITORY") != "xzcode/battle-ex" || os.Getenv("GITHUB_REF") != "refs/heads/master" ||
+		os.Getenv("GITHUB_REPOSITORY") != "xzcode/ex-battle" || os.Getenv("GITHUB_REF") != "refs/heads/master" ||
 		os.Getenv("BATTLE_DUAL_MODE") != "ra1" || os.Getenv("BATTLE_DUAL_ROLE") != "a" {
 		t.Fatal("not an authorized disposable RA1 startup run")
 	}
