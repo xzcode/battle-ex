@@ -24,7 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "artifacts" / "dual-coordinator"
 OUT.mkdir(parents=True, exist_ok=True)
 ROLES = ("a", "b")
-REPO = "xzcode/battle-ex"
+REPO = "xzcode/ex-battle"
 MODE = os.environ.get("BATTLE_DUAL_MODE", "relay")
 assert MODE in ("relay", "ice", "game", "game-ice", "hlds", "ra1")
 GAME_MODE = MODE in ("game", "game-ice")
@@ -495,7 +495,7 @@ def main():
         passwd = secrets.token_hex(24)
         env = dict(os.environ, BATTLE_TEST_P12_PASSWORD=passwd)
         checked("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                "-subj", "/CN=Battle EX ephemeral CI", "-addext", "subjectAltName=IP:127.0.0.1",
+                "-subj", "/CN=EX Battle ephemeral CI", "-addext", "subjectAltName=IP:127.0.0.1",
                 "-addext", "extendedKeyUsage=serverAuth", "-keyout", key, "-out", cert,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         checked("openssl", "pkcs12", "-export", "-in", cert, "-inkey", key, "-out", p12,

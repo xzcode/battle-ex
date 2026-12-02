@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install and start a built Battle EX desktop on a disposable Windows CI VM."""
+"""Install and start a built EX Battle desktop on a disposable Windows CI VM."""
 import argparse
 import ctypes
 from ctypes import wintypes
@@ -88,7 +88,7 @@ def main_window(pid):
         if owner.value == pid and user32.IsWindowVisible(hwnd):
             title = ctypes.create_unicode_buffer(512)
             user32.GetWindowTextW(hwnd, title, len(title))
-            if title.value == "Battle EX":
+            if title.value == "EX Battle":
                 windows.append(hwnd)
         return True
     user32.EnumWindows(visit, 0)
@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix="battle-desktop-", dir=os.environ["RUNNE
             if hwnd:
                 break
             time.sleep(.25)
-        require(hwnd is not None, "No visible Battle EX main window")
+        require(hwnd is not None, "No visible EX Battle main window")
         time.sleep(3)
         require(process.poll() is None and main_window(process.pid), "Desktop failed to remain open")
         print("PASS: installed native Tauri main window starts and remains open", flush=True)

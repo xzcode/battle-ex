@@ -32,7 +32,7 @@ ENDPOINT = os.environ["BEX_METEOR_ENDPOINT"]
 AUDIENCE = os.environ["BEX_METEOR_AUDIENCE"]
 if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true" or
     os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or
-    os.environ.get("GITHUB_REPOSITORY") != "xzcode/battle-ex" or
+    os.environ.get("GITHUB_REPOSITORY") != "xzcode/ex-battle" or
     os.environ.get("GITHUB_REF") != "refs/heads/test/meteor-907-preflight" or ROLE not in ("a","b")):
     raise RuntimeError("restricted to the specified hosted Windows CI")
 u = urllib.parse.urlsplit(ENDPOINT)

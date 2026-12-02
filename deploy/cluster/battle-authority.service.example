@@ -1,5 +1,5 @@
 [Unit]
-Description=Battle EX authority instance %i
+Description=EX Battle authority instance %i
 After=network-online.target
 Wants=network-online.target
 

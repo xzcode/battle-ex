@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory(prefix="bex-windows-ci-") as work:
     p12pass = secrets.token_hex(24)
     env = {**os.environ, "BATTLE_TEST_P12_PASSWORD": p12pass}
     run(OPENSSL, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-        "-subj", "/CN=Battle EX CI "+secrets.token_hex(8),
+        "-subj", "/CN=EX Battle CI "+secrets.token_hex(8),
         "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "extendedKeyUsage=serverAuth",
         "-keyout", key, "-out", cert, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     run(OPENSSL, "pkcs12", "-export", "-in", cert, "-inkey", key, "-out", p12,
@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix="bex-windows-ci-") as work:
             $users=Get-LocalGroup -SID ([System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'))
             $admins=Get-LocalGroup -SID ([System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
             foreach($name in @($env:BATTLE_TEST_ALLOWED,$env:BATTLE_TEST_DENIED)){
-                $u=New-LocalUser -Name $name -Password $password -Description 'Disposable Battle EX CI'
+                $u=New-LocalUser -Name $name -Password $password -Description 'Disposable EX Battle CI'
                 $memberId=$u.SID.Value
                 if(-not @(Get-LocalGroupMember -Group $users.Name | Where-Object {$_.SID.Value -eq $memberId}).Count){
                     Add-LocalGroupMember -Group $users.Name -Member $u

@@ -52,7 +52,7 @@ def download(spec, path):
         request = urllib.request.Request(request_url, headers={
             "Cache-Control": "no-cache, no-store, max-age=0",
             "Pragma": "no-cache",
-            "User-Agent": "Battle-EX-disposable-CI",
+            "User-Agent": "EX-Battle-disposable-CI",
         })
         try:
             with urllib.request.urlopen(request, timeout=45) as response:
@@ -102,7 +102,7 @@ def main():
     role = os.environ.get("BATTLE_DUAL_ROLE")
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
         or os.environ.get("RUNNER_OS") != "Windows"
-        or os.environ.get("GITHUB_REPOSITORY") != "xzcode/battle-ex"
+        or os.environ.get("GITHUB_REPOSITORY") != "xzcode/ex-battle"
         or os.environ.get("GITHUB_REF") != "refs/heads/master"
         or os.environ.get("BATTLE_DUAL_MODE") != "ra1" or role not in ("a", "b")):
         raise RuntimeError("RA1 fixture restricted to disposable Windows CI")

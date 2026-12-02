@@ -66,7 +66,7 @@ fn agent_binary() -> Result<PathBuf, String> {
             "battle-agent"
         });
     if !path.is_file() {
-        return Err("Battle EX network agent is not installed.".into());
+        return Err("EX Battle network agent is not installed.".into());
     }
     Ok(path)
 }

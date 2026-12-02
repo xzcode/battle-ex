@@ -61,7 +61,7 @@ onBeforeUnmount(()=>{disposed=true;++generation;key.value=''})
 </script>
 <template>
  <section class="competition-page archive-page">
-  <div class="headline"><div><div class="eyebrow">BATTLE EX / FAIR PLAY</div><h1>{{l('Fair play','公平竞技')}}</h1><p class="muted">{{l('Reports, review decisions and account restrictions.','举报、审核决定及账号限制。')}}</p></div><button class="secondary" :disabled="busy" @click="refresh">↻ {{l('Refresh','刷新')}}</button></div>
+  <div class="headline"><div><div class="eyebrow">EX BATTLE / FAIR PLAY</div><h1>{{l('Fair play','公平竞技')}}</h1><p class="muted">{{l('Reports, review decisions and account restrictions.','举报、审核决定及账号限制。')}}</p></div><button class="secondary" :disabled="busy" @click="refresh">↻ {{l('Refresh','刷新')}}</button></div>
   <div v-if="error" class="error" role="alert">{{error}}</div><div v-if="notice" class="game-notice" role="status">{{notice}}</div>
   <div class="competition-table-panel">
    <div class="competition-tabs"><button :class="{active:tab==='mine'}" @click="navigate('mine')">{{l('My reports','我的举报')}}</button><button :class="{active:tab==='warnings'}" @click="navigate('warnings')">{{l('My warnings','我的警告')}}</button><button v-if="configured" :class="{active:tab==='review'}" @click="navigate('review')">{{l('Review console','审核后台')}}</button><button v-if="unlocked" :class="{active:tab==='suspensions'}" @click="navigate('suspensions')">{{l('Suspensions','封禁管理')}}</button><button v-if="unlocked" @click="lock">{{l('Lock console','锁定后台')}}</button></div>

@@ -2,7 +2,7 @@
 
 ## Scope and architecture
 
-Battle EX owns account/room/device authority; the pinned Network Core EX candidate
+EX Battle owns account/room/device authority; the pinned Network Core EX candidate
 (`9941a2f9255f41fb80e9d15275153a28c02607f8`,
 Go module version `v0.0.0-20261127080738-9941a2f9255f`) owns the
 encrypted tunnel, packet guard, ICE/STUN, WSS relay and signaling. There is no

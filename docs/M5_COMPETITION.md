@@ -27,7 +27,7 @@ Actual game compatibility remains a separate gate.
 ## Trusted result provider contract
 
 Ranked mode is disabled by default. Enable only with a genuinely trusted
-external integration that can attest to the real game and immutable Battle EX
+external integration that can attest to the real game and immutable EX Battle
 match ID, not a player-controlled desktop signer. Configure the public
 Ed25519 key and the precise supported game IDs:
 

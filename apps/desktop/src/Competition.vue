@@ -60,7 +60,7 @@ onBeforeUnmount(()=>{disposed=true;++gen;if(timer)clearInterval(timer)})
 
 <template>
  <section class="competition-page">
-  <div class="headline"><div><div class="eyebrow">BATTLE EX / COMPETITION</div><h1>{{l('Matchmaking','自动匹配')}}</h1><p class="muted">{{l('Find a 1v1 opponent and compare verified competitive ratings.','寻找 1v1 对手，查看可信结果结算的竞技积分。')}}</p></div><button class="secondary" :disabled="loading" @click="refresh">↻ {{l('Refresh','刷新')}}</button></div>
+  <div class="headline"><div><div class="eyebrow">EX BATTLE / COMPETITION</div><h1>{{l('Matchmaking','自动匹配')}}</h1><p class="muted">{{l('Find a 1v1 opponent and compare verified competitive ratings.','寻找 1v1 对手，查看可信结果结算的竞技积分。')}}</p></div><button class="secondary" :disabled="loading" @click="refresh">↻ {{l('Refresh','刷新')}}</button></div>
   <div v-if="error" class="error" role="alert">{{error}}</div>
   <div class="competition-queue">
    <div class="competition-queue-main">

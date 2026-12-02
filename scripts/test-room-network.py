@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Battle EX room networks. Run only inside a new isolated network namespace."""
+"""Real EX Battle room networks. Run only inside a new isolated network namespace."""
 import argparse, base64, hashlib, json, os, pathlib, signal, ssl, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -191,7 +191,7 @@ ip=sys.argv[1]
 for kind,port in [(socket.SOCK_STREAM,39101),(socket.SOCK_DGRAM,39100)]:
     with socket.socket(socket.AF_INET,kind) as sock:
         sock.settimeout(5);sock.connect((ip,port))
-        payload=b"Battle EX application payload";sock.sendall(payload)
+        payload=b"EX Battle application payload";sock.sendall(payload)
         assert sock.recv(2048)==payload
 '''
             echo_procs=[]

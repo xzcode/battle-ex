@@ -1,10 +1,10 @@
 # Isolated actual game startup (not a lobby/gameplay test).
-# The downloaded installer is never executed. No Battle EX tokens are issued.
+# The downloaded installer is never executed. No EX Battle tokens are issued.
 [CmdletBinding()]
 param([ValidateSet('enhanced','earlier')][string]$Variant='enhanced')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne 'xzcode/battle-ex' -or $env:GITHUB_REF -ne 'refs/heads/test/meteor-907-preflight') { throw 'Disposable hosted CI required.' }
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne 'xzcode/ex-battle' -or $env:GITHUB_REF -ne 'refs/heads/test/meteor-907-preflight') { throw 'Disposable hosted CI required.' }
 $work = Join-Path $env:RUNNER_TEMP 'battle-ex-meteor-ci'
 $game = if ($Variant -eq 'enhanced') { Join-Path $work 'unpacked/app/Meteor.exe' } else { Join-Path $work 'earlier/app/Meteor.exe' }
 $expected = if ($Variant -eq 'enhanced') {'baebb6d59e6da61e03660c57c31f842f8a3ec157f07d1e2f9bf8d78373a58619'} else {'289afb0aa44a47921d167fc24d6d404c60d6d00c299ac27d45fc61e16231b498'}

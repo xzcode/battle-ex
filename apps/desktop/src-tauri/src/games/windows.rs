@@ -176,7 +176,7 @@ pub fn confirm_launch(p: &Profile, i: &Install, target: Option<std::net::SocketA
         .map(|a| format!("\nJoin / 加入: {a}"))
         .unwrap_or_default();
     let message=wide(&format!("Launch this local executable? / 启动此本地程序？\n\n{} / {}\n{}\nSHA-256: {}{}\n\nOnly continue if you trust this installation. / 请确认信任此安装。",p.en,p.zh,i.path,i.sha256,destination));
-    let title = wide("Battle EX — Confirm launch");
+    let title = wide("EX Battle — Confirm launch");
     unsafe {
         MessageBoxW(
             ptr::null_mut(),
@@ -189,7 +189,7 @@ pub fn confirm_launch(p: &Profile, i: &Install, target: Option<std::net::SocketA
 
 pub fn confirm_install(p: &Profile, i: &Install) -> bool {
     let message=wide(&format!("Save this detected installation? / 保存检测到的安装？\n\n{} / {}\n{}\nSHA-256: {}\n\nOnly continue if you trust this file. / 请确认信任此文件。",p.en,p.zh,i.path,i.sha256));
-    let title = wide("Battle EX — Confirm installation");
+    let title = wide("EX Battle — Confirm installation");
     unsafe {
         MessageBoxW(
             ptr::null_mut(),

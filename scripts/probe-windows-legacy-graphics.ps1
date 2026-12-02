@@ -122,7 +122,7 @@ namespace BattleEx {
                     String.Equals(r.threadDesktop, r.inputDesktop, StringComparison.OrdinalIgnoreCase);
 
                 r.stage = "window";
-                hwnd = CreateWindowExW(0, "STATIC", "Battle EX D3D8 readiness", 0x00CF0000,
+                hwnd = CreateWindowExW(0, "STATIC", "EX Battle D3D8 readiness", 0x00CF0000,
                     40, 40, 320, 240, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
                 if (hwnd == IntPtr.Zero) return r;
                 ShowWindow(hwnd, 4);

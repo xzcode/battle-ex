@@ -170,7 +170,7 @@ func RunClient(input io.Reader, output io.Writer) error {
 	defer cancel()
 	conn, e := winio.DialPipeAccess(ctx, PipeName, windows.FILE_READ_DATA|windows.FILE_WRITE_DATA|windows.FILE_READ_ATTRIBUTES|windows.FILE_WRITE_ATTRIBUTES|windows.READ_CONTROL|windows.SYNCHRONIZE)
 	if e != nil {
-		return errors.New("Windows Battle EX Network service is not installed, stopped or busy")
+		return errors.New("Windows EX Battle Network service is not installed, stopped or busy")
 	}
 	defer conn.Close()
 	if e = verifyServer(conn); e != nil {

@@ -145,7 +145,7 @@ func ra1WFPOpen() (*ra1WFPGuard, error) {
 			return nil, err
 		}
 	}
-	name, err := windows.UTF16PtrFromString("Battle EX RA1 CI dynamic IPv6 isolation")
+	name, err := windows.UTF16PtrFromString("EX Battle RA1 CI dynamic IPv6 isolation")
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +248,7 @@ func ra1BlockIPv6(exe string) (*ra1WFPGuard, error) {
 	if err != nil {
 		return nil, err
 	}
-	name, err := windows.UTF16PtrFromString("Battle EX RA1 CI IPv6 deny")
+	name, err := windows.UTF16PtrFromString("EX Battle RA1 CI IPv6 deny")
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +306,7 @@ func TestRA1NativeWFPPreflight(t *testing.T) {
 		t.Skip("explicit RA1 disposable-runner preflight only")
 	}
 	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_OS") != "Windows" ||
-		os.Getenv("GITHUB_REPOSITORY") != "xzcode/battle-ex" || os.Getenv("GITHUB_REF") != "refs/heads/master" {
+		os.Getenv("GITHUB_REPOSITORY") != "xzcode/ex-battle" || os.Getenv("GITHUB_REF") != "refs/heads/master" {
 		t.Fatal("not an authorized RA1 CI run")
 	}
 	root := os.Getenv("BATTLE_CI_RA1_DIR")

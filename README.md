@@ -1,8 +1,12 @@
-# Battle EX
+# EX Battle
 
-<img src="assets/ex-brand/icon.png" width="80" height="80" alt="Battle EX logo" />
+<img src="assets/ex-brand/icon.png" width="80" height="80" alt="EX Battle logo" />
 
-A self-hostable PC game LAN multiplayer and competitive platform. Shared networking engine: [Network Core EX](https://github.com/xzcode/network-core-ex).
+A self-hostable PC game LAN multiplayer and competitive platform.
+
+[Repository](https://github.com/xzcode/ex-battle) · [Naming and compatibility](docs/EX_BATTLE_NAMING.md)
+
+Shared networking engine: [Network Core EX](https://github.com/xzcode/network-core-ex).
 
 **Status: M10 split MongoDB authority, scoped business/network queries and device lifecycle, compact paginated lobby, scoped room admission, independently paged casual worker matching and relay capacity baseline; production-scale and actual commercial-game acceptance remain open. No stable release yet.**
 
@@ -70,11 +74,11 @@ First release gate: two real Windows clients can find and join a game, exchange 
 
 ## 中文
 
-Battle EX 是面向 PC 局域网游戏的自托管联机对战平台。首版以 Windows 为主，先打通房间、游戏发现、联机和启动，再增加竞技排名、录像和反作弊。网络核心统一复用 Network Core EX，不复制商业平台代码，不分发游戏本体。游戏适配目标不代表已兼容。
+EX Battle 是面向 PC 局域网游戏的自托管联机对战平台。首版以 Windows 为主，先打通房间、游戏发现、联机和启动，再增加竞技排名、录像和反作弊。网络核心统一复用 Network Core EX，不复制商业平台代码，不分发游戏本体。游戏适配目标不代表已兼容。
 
 ## Game compatibility
 
-See the [dual Windows peer and game compatibility matrix](docs/GAME_COMPATIBILITY_MATRIX.md). Two independent Windows runners have passed native TCP/UDP, forced WSS, direct ICE, directed broadcast, actual Teeworlds game sessions, and an initial two-minute live-game failover gate. Official CS 1.6 HLDS build 15961496 has passed three remote and three host-local A2S query rounds over the overlay ([CI evidence](https://github.com/xzcode/battle-ex/actions/runs/46598990926/job/142475135359)). Full licensed CS 1.6 client gameplay, Warcraft III Legacy LAN gameplay, Red Alert 2 / Yuri's Revenge gameplay, intermittent failover reliability and longer-duration soak remain open. No commercial-client compatibility or stable release is certified.
+See the [dual Windows peer and game compatibility matrix](docs/GAME_COMPATIBILITY_MATRIX.md). Two independent Windows runners have passed native TCP/UDP, forced WSS, direct ICE, directed broadcast, actual Teeworlds game sessions, and an initial two-minute live-game failover gate. Official CS 1.6 HLDS build 15961496 has passed three remote and three host-local A2S query rounds over the overlay ([CI evidence](https://github.com/xzcode/ex-battle/actions/runs/46598990926/job/142475135359)). Full licensed CS 1.6 client gameplay, Warcraft III Legacy LAN gameplay, Red Alert 2 / Yuri's Revenge gameplay, intermittent failover reliability and longer-duration soak remain open. No commercial-client compatibility or stable release is certified.
 
 ## Windows CI and development artifacts
 

@@ -53,7 +53,7 @@ onBeforeUnmount(()=>{disposed=true;lock();if(timer)clearInterval(timer)})
 </script>
 <template>
  <section class="competition-page archive-page">
-  <div class="headline"><div><div class="eyebrow">BATTLE EX / OPERATIONS</div><h1>{{l('Operations','运营管理')}}</h1><p class="muted">{{l('Service overview, delegated account roles and operator audit.','运营概览、账号角色授权及操作审计。')}}</p></div><button v-if="access" class="secondary" @click="lock">{{l('Lock console','锁定后台')}}</button></div>
+  <div class="headline"><div><div class="eyebrow">EX BATTLE / OPERATIONS</div><h1>{{l('Operations','运营管理')}}</h1><p class="muted">{{l('Service overview, delegated account roles and operator audit.','运营概览、账号角色授权及操作审计。')}}</p></div><button v-if="access" class="secondary" @click="lock">{{l('Lock console','锁定后台')}}</button></div>
   <div v-if="error" class="error" role="alert">{{error}}</div><div v-if="notice" class="game-notice" role="status">{{notice}}</div>
   <p v-if="!configured" class="game-note">{{l('Configure root operator UUIDs and an independent operator credential on the server to enable this console.','在服务端配置根运营账号 UUID 和独立运营凭据后可启用后台。')}}</p>
   <form v-else-if="!access" class="competition-table-panel archive-inset" @submit.prevent="unlock"><label>{{l('Operator credential','运营凭据')}}<input v-model="key" type="password" required autocomplete="off"></label><button class="primary" :disabled="busy||!key">{{l('Unlock operations','进入运营管理')}}</button></form>

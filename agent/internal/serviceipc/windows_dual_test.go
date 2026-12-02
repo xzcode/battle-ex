@@ -272,7 +272,7 @@ func TestWindowsDualNativePeer(t *testing.T) {
 		rules = append(rules, struct{ proto, port, local string }{"UDP", "6112", broadcast.String()})
 	}
 	for i, spec := range rules {
-		name := "Battle EX dual CI " + role + " " + string(rune('0'+i))
+		name := "EX Battle dual CI " + role + " " + string(rune('0'+i))
 		args := []string{"advfirewall", "firewall", "add", "rule", "name=" + name, "dir=in", "action=allow", "protocol=" + spec.proto,
 			"localport=" + spec.port, "localip=" + spec.local, "remoteip=" + remoteIP, "profile=any"}
 		if out, e := exec.Command("netsh", args...).CombinedOutput(); e != nil {

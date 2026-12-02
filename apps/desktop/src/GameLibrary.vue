@@ -94,7 +94,7 @@ onBeforeUnmount(()=>{disposed=true;if(timer)clearInterval(timer)})
 </script>
 <template>
  <section class="game-library">
-  <div class="headline"><div><div class="eyebrow">BATTLE EX / GAMES</div><h1>{{l('Game library','本地游戏库')}}</h1><p class="muted">{{l('Manage installed games and launch them locally.','管理本机安装的游戏并启动。')}}</p></div><button class="secondary" :disabled="busy||!nativeAvailable" @click="refresh">↻ {{l('Refresh','刷新')}}</button></div>
+  <div class="headline"><div><div class="eyebrow">EX BATTLE / GAMES</div><h1>{{l('Game library','本地游戏库')}}</h1><p class="muted">{{l('Manage installed games and launch them locally.','管理本机安装的游戏并启动。')}}</p></div><button class="secondary" :disabled="busy||!nativeAvailable" @click="refresh">↻ {{l('Refresh','刷新')}}</button></div>
   <div v-if="!nativeAvailable" class="game-note">{{l('Desktop app required. This browser can view profiles but cannot access or launch local files.','需要桌面客户端。浏览器仅可查看游戏目录，无法读取或启动本机文件。')}}</div>
   <div v-else-if="!windowsDesktop" class="game-note">{{l('This first native adapter is Windows-only.','首批原生游戏适配仅支持 Windows。')}}</div>
   <div class="game-library-grid">
@@ -143,7 +143,7 @@ onBeforeUnmount(()=>{disposed=true;if(timer)clearInterval(timer)})
       <button class="secondary" :disabled="!windowsDesktop||busy||!installation||!!entry?.pid||!csPeer||!networkReady" @click="joinCs">{{l('Launch and join','启动并加入')}}</button>
      </div>
      <div class="game-controls bottom"><button class="secondary" :disabled="!windowsDesktop||busy||!installation||entry?.state==='missing'" @click="verify">{{l('Verify file','校验文件')}}</button><button class="primary" :disabled="!windowsDesktop||busy||!installation||!!entry?.pid||entry?.state==='missing'" @click="launch">{{l('Launch game','启动游戏')}}</button></div>
-     <p class="muted small">{{l('Game files and paths stay on this computer. Battle EX launches only the selected local executable after a native confirmation. It never distributes games or automatically terminates them.','游戏文件及路径只保存在本机。Battle EX 仅在原生确认后启动本机选中的程序，不分发游戏，也不会自动结束游戏进程。')}}</p>
+     <p class="muted small">{{l('Game files and paths stay on this computer. EX Battle launches only the selected local executable after a native confirmation. It never distributes games or automatically terminates them.','游戏文件及路径只保存在本机。EX Battle 仅在原生确认后启动本机选中的程序，不分发游戏，也不会自动结束游戏进程。')}}</p>
     </div>
    </div>
   </div>

@@ -16,7 +16,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 assert os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Windows"
-assert os.environ.get("GITHUB_REPOSITORY") == "xzcode/battle-ex" and os.environ.get("GITHUB_REF") == "refs/heads/master"
+assert os.environ.get("GITHUB_REPOSITORY") == "xzcode/ex-battle" and os.environ.get("GITHUB_REF") == "refs/heads/master"
 mode = os.environ.get("BATTLE_DUAL_MODE", "relay")
 assert mode in ("relay", "ice", "game", "game-ice", "hlds", "ra1")
 role = os.environ["BATTLE_DUAL_ROLE"]

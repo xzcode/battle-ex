@@ -53,7 +53,7 @@ onBeforeUnmount(()=>{disposed=true;++gen;key.value='';if(timer)clearInterval(tim
 </script>
 <template>
  <section class="competition-page archive-page">
-  <div class="headline"><div><div class="eyebrow">BATTLE EX / TOURNAMENTS</div><h1>{{l('Tournaments','锦标赛')}}</h1><p class="muted">{{l('Individual 1v1 single-elimination events with recorded human adjudication.','个人 1v1 单淘汰赛事，人工裁决记录可追溯。')}}</p></div><button v-if="operator" class="primary" @click="createOpen=!createOpen">{{l('Create tournament','创建赛事')}}</button></div>
+  <div class="headline"><div><div class="eyebrow">EX BATTLE / TOURNAMENTS</div><h1>{{l('Tournaments','锦标赛')}}</h1><p class="muted">{{l('Individual 1v1 single-elimination events with recorded human adjudication.','个人 1v1 单淘汰赛事，人工裁决记录可追溯。')}}</p></div><button v-if="operator" class="primary" @click="createOpen=!createOpen">{{l('Create tournament','创建赛事')}}</button></div>
   <div v-if="error" class="error" role="alert">{{error}}</div><div v-if="notice" class="game-notice">{{notice}}</div>
   <form v-if="configured&&!operator" class="competition-table-panel archive-inset" @submit.prevent="unlock"><label>{{l('Event manager credential','赛事运营凭据')}}<input v-model="key" type="password" autocomplete="off" required></label><button class="secondary" :disabled="busy||!key">{{l('Unlock event management','进入赛事管理')}}</button></form>
   <div v-if="operator" class="game-note">{{l('Event manager access active.','赛事管理权限已启用。')}} <button class="link" @click="lock">{{l('Lock','锁定')}}</button></div>

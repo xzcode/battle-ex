@@ -250,7 +250,7 @@ fn main() {
             replay_remove
         ])
         .build(tauri::generate_context!())
-        .expect("could not initialize Battle EX")
+        .expect("could not initialize EX Battle")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 let _ = app.state::<NetworkAgent>().stop();

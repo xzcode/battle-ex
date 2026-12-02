@@ -28,7 +28,7 @@ Launch invokes the selected executable directly, with its own working
 directory, fixed local adapter arguments only (hl.exe uses -game cstrike),
 and native confirmation. No remote executable paths, arbitrary shell
 commands, downloaded scripts, game assets or bypasses. Elevated application
-processes refuse launch. Only the child process started by Battle EX is
+processes refuse launch. Only the child process started by EX Battle is
 tracked; a launcher which spawns another game process may exit early.
 The launch does not automatically control the game's own matchmaking,
 connect to an address, terminate another process or prove a game is running.
