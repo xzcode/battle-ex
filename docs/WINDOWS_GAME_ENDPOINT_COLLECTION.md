@@ -19,3 +19,9 @@ pwsh -NoProfile -File scripts/collect-windows-game-endpoints.ps1 `
 5. Repeat the same observations over signed Battle EX relay and ICE rooms only after baseline LAN operation is proven. Do not alter the discovery profile before the actual traffic identifies a specific requirement.
 
 The isolated `windows-game-endpoints-test.yml` workflow uses Python-created native loopback sockets on Windows only, verifies process ownership, a TCP connection and listener, UDP, hash, no overwrite, rejection of wrong identity and an exited process. It downloads no game content and opens no external game service. Its passing result would verify the collector, not Meteor.exe or game compatibility. Native Windows CI result must be recorded separately; the authorized dual-client game run is still open.
+
+## Verified Windows runner result (2026-12-02)
+
+[Run 46794168292](https://github.com/xzcode/battle-ex/actions/runs/46794168292), commit `e7f20af7583b1e371c17f91f3b159721796e3c7a`: native Windows job completed successfully. All three tests passed in 5.834 seconds, including actual process-owned TCP listener/connection and UDP endpoints, unrelated-process exclusion and no-overwrite, wrong-executable rejection, and exited-process rejection. No game was downloaded or executed. Collector acceptance is distinct from G6B native gameplay acceptance, which remains open.
+
+Rechecked the preceding RA1 attempt [46688210747](https://github.com/xzcode/battle-ex/actions/runs/46688210747): both peers reached the native Wintun and forced-relay TCP/UDP gates, and passed the game-specific firewall preflight, but timed out waiting for the actual RA1 process to own its configured UDP port. This identifies the observed failure gate, not its root cause or a successful game match.
