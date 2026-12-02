@@ -1,0 +1,32 @@
+name: Meteor native x86 system import diagnosis
+on:
+  push:
+    branches: ['test/meteor-907-preflight']
+    paths:
+      - '.github/workflows/windows-meteor-imports.yml'
+      - 'scripts/probe-windows-meteor-imports.ps1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  system-imports:
+    if: github.ref == 'refs/heads/test/meteor-907-preflight'
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check actual system x86 DLL loading for inspected game variants
+        shell: pwsh
+        run: |
+          $x86=Join-Path $env:WINDIR 'SysWOW64/WindowsPowerShell/v1.0/powershell.exe'
+          & $x86 -NoLogo -NoProfile -NonInteractive -File scripts/probe-windows-meteor-imports.ps1 -OutputPath (Join-Path $env:RUNNER_TEMP 'meteor-system-imports.json')
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: meteor-system-imports
+          path: ${{ runner.temp }}/meteor-system-imports.json
+          if-no-files-found: error
+          retention-days: 7
