@@ -1,0 +1,125 @@
+name: Meteor approved My RC MCP Windows startup
+on:
+  push:
+    branches: ['test/meteor-907-preflight']
+    paths:
+      - '.github/workflows/windows-meteor-rcm-startup.yml'
+      - 'scripts/receive-rcm-meteor.mjs'
+      - 'scripts/send-rcm-meteor.mjs'
+  workflow_dispatch:
+    inputs:
+      approve_temporary_agent:
+        description: 'Allow a temporary, manually approved file-only Native Agent on this disposable Runner'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: meteor-rcm-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  readiness:
+    if: github.repository == 'xzcode/ex-battle' && github.ref == 'refs/heads/test/meteor-907-preflight'
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate private receipt, syntax and Runner configuration
+        shell: pwsh
+        run: |
+          node --check scripts/receive-rcm-meteor.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --check scripts/send-rcm-meteor.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/receive-rcm-meteor.mjs self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m py_compile scripts/prepare-ci-meteor.py
+          exit $LASTEXITCODE
+      - name: Verify configured HTTPS controller source, without pairing
+        env:
+          RCM_CI_ORIGIN: ${{ secrets.RCM_CI_ORIGIN }}
+        run: node scripts/receive-rcm-meteor.mjs preflight
+  actual-startup:
+    needs: readiness
+    if: github.repository == 'xzcode/ex-battle' && github.ref == 'refs/heads/test/meteor-907-preflight' && ((github.event_name == 'workflow_dispatch' && inputs.approve_temporary_agent == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[rcm fixture]')))
+    runs-on: windows-2025
+    timeout-minutes: 38
+    env:
+      BEX_METEOR_ROLE: a
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pair only after administrator verification and receive exact private fixture
+        env:
+          BEX_RCM_CONSENT: 'true'
+          RCM_CI_ORIGIN: ${{ secrets.RCM_CI_ORIGIN }}
+          RCM_CI_PAIR_CODE: ${{ secrets.RCM_CI_PAIR_CODE }}
+        run: node scripts/receive-rcm-meteor.mjs receive
+      - name: Extract verified Runner-local package, without executing installer
+        env:
+          BEX_RCM_LOCAL_FIXTURE: '1'
+        run: python scripts/prepare-ci-meteor.py prepare
+      - name: Compare actual enhanced and earlier game startup in separate restricted jobs
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference=$false
+          $results=@{}
+          foreach ($variant in @('enhanced','earlier')) {
+            $root=Join-Path $env:RUNNER_TEMP 'battle-ex-meteor-ci'
+            if ($variant -eq 'earlier' -and -not (Test-Path -LiteralPath (Join-Path $root 'earlier/app/Meteor.exe'))) {
+              Write-Host 'OPEN: earlier exact archive entry not prepared'
+              $results[$variant]=2
+              continue
+            }
+            pwsh -NoProfile -NonInteractive -File scripts/test-ci-meteor-startup.ps1 -Variant $variant
+            $results[$variant]=$LASTEXITCODE
+          }
+          Write-Host ('Enhanced exit=' + $results.enhanced + '; earlier exit=' + $results.earlier)
+          if ($results.enhanced -ne 0 -and $results.earlier -ne 0) { exit 2 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: meteor-rcm-startup-summary
+          path: |
+            ${{ runner.temp }}/battle-ex-meteor-ci/startup-*.json
+            ${{ runner.temp }}/battle-ex-meteor-ci/archive-comparison.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove candidate and all disposable game files
+        if: always()
+        shell: pwsh
+        run: |
+          $work=Join-Path $env:RUNNER_TEMP 'battle-ex-meteor-ci'
+          $games=@((Join-Path $work 'unpacked/app/Meteor.exe'),(Join-Path $work 'earlier/app/Meteor.exe'))
+          $live=@(Get-CimInstance Win32_Process -Filter "Name='Meteor.exe'" | Where-Object { $_.ExecutablePath -in $games })
+          foreach ($p in $live) { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop }
+          $group='BattleEX Meteor Startup ' + $env:GITHUB_RUN_ID + ' ' + $env:BEX_METEOR_ROLE
+          $rules=@(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object Group -eq $group)
+          foreach ($rule in $rules) {
+            if ((Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule).Program -notin $games) { throw 'Unexpected rule scope' }
+            $rule | Remove-NetFirewallRule
+          }
+          if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+          if (Test-Path -LiteralPath $work) { throw 'Game cleanup incomplete' }
+          Write-Host 'PASS: isolated game files and fixture rules removed'
+      - name: Remove residual verified local input
+        if: always()
+        shell: pwsh
+        run: |
+          $p=Join-Path $env:RUNNER_TEMP 'battle-ex-meteor-rcm-verified.exe'
+          if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }

@@ -29,6 +29,7 @@ EXTRACTOR = ("https://github.com/dscharrer/innoextract/releases/download/1.9/inn
              "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065", 2 * 1024 * 1024)
 ROLE = os.environ.get("BEX_METEOR_ROLE")
 ROOT = Path(os.environ["RUNNER_TEMP"]) / "battle-ex-meteor-ci"
+LOCAL_FIXTURE = os.environ.pop("BEX_RCM_LOCAL_FIXTURE", "")
 PRIVATE_URL = os.environ.pop("BEX_PRIVATE_FIXTURE_URL", "")
 ENDPOINT = os.environ.get("BEX_METEOR_ENDPOINT", "")
 AUDIENCE = os.environ.get("BEX_METEOR_AUDIENCE", "")
@@ -37,7 +38,10 @@ if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true" or
     os.environ.get("GITHUB_REPOSITORY") != "xzcode/ex-battle" or
     os.environ.get("GITHUB_REF") != "refs/heads/test/meteor-907-preflight" or ROLE not in ("a","b")):
     raise RuntimeError("restricted to the specified hosted Windows CI")
-if PRIVATE_URL:
+if LOCAL_FIXTURE:
+    if LOCAL_FIXTURE != "1" or PRIVATE_URL or ENDPOINT:
+        raise RuntimeError("invalid local fixture mode")
+elif PRIVATE_URL:
     u = urllib.parse.urlsplit(PRIVATE_URL)
     if (u.scheme != "https" or not u.hostname
             or not __import__("re").fullmatch(r"usr-[a-z0-9]+\.gatewayusercontent\.com",u.hostname)
@@ -86,37 +90,47 @@ def prepare():
     ROOT.mkdir(parents=True, exist_ok=False)
     package = ROOT / "candidate.exe"
     archive = ROOT / "extractor.zip"
-    for attempt in range(2):
-        try:
-            h = hashlib.sha256(); count = 0
-            with request("/package") as r, package.open("wb") as f:
-                if r.status != 200 or (r.headers.get("Content-Length") != str(SIZE) and not (PRIVATE_URL and r.headers.get("Content-Length") is None)):
-                    raise RuntimeError("unexpected package response")
-                while True:
-                    part = r.read(1024*1024)
-                    if not part: break
-                    count += len(part)
-                    if count > SIZE: raise RuntimeError("package exceeded size limit")
-                    h.update(part); f.write(part)
-            if count != SIZE or h.hexdigest()!=PACKAGE_SHA:
-                raise RuntimeError("candidate integrity check failed")
-            break
-        except RuntimeError: raise
-        except urllib.error.HTTPError as e:
-            package.unlink(missing_ok=True)
-            status=e.code
-            e.close()
-            # Do not retry access denials, expired/missing objects, or provider
-            # rate limits. Report only the code, never a bearer URL or body.
-            if status not in (408,425,500,502,503,504) or attempt:
-                raise RuntimeError("private package transfer HTTP "+str(status)) from None
-            print("retrying private transfer after HTTP "+str(status),flush=True)
-            time.sleep(2)
-        except Exception as e:
-            package.unlink(missing_ok=True)
-            if attempt: raise RuntimeError("private package transfer unavailable: "+type(e).__name__) from None
-            print("retrying private transfer after "+type(e).__name__, flush=True)
-            time.sleep(2)
+    if LOCAL_FIXTURE:
+        source = Path(os.environ["RUNNER_TEMP"]) / "battle-ex-meteor-rcm-verified.exe"
+        if source.is_symlink() or not source.is_file() or source.stat().st_size != SIZE or digest(source) != PACKAGE_SHA:
+            raise RuntimeError("missing or changed verified Runner-local fixture")
+        with source.open("rb") as src, package.open("xb") as dst:
+            shutil.copyfileobj(src, dst, 1024 * 1024)
+        if digest(package) != PACKAGE_SHA:
+            raise RuntimeError("local fixture copy digest mismatch")
+        source.unlink()
+    else:
+        for attempt in range(2):
+            try:
+                h = hashlib.sha256(); count = 0
+                with request("/package") as r, package.open("wb") as f:
+                    if r.status != 200 or (r.headers.get("Content-Length") != str(SIZE) and not (PRIVATE_URL and r.headers.get("Content-Length") is None)):
+                        raise RuntimeError("unexpected package response")
+                    while True:
+                        part = r.read(1024*1024)
+                        if not part: break
+                        count += len(part)
+                        if count > SIZE: raise RuntimeError("package exceeded size limit")
+                        h.update(part); f.write(part)
+                if count != SIZE or h.hexdigest()!=PACKAGE_SHA:
+                    raise RuntimeError("candidate integrity check failed")
+                break
+            except RuntimeError: raise
+            except urllib.error.HTTPError as e:
+                package.unlink(missing_ok=True)
+                status=e.code
+                e.close()
+                # Do not retry access denials, expired/missing objects, or provider
+                # rate limits. Report only the code, never a bearer URL or body.
+                if status not in (408,425,500,502,503,504) or attempt:
+                    raise RuntimeError("private package transfer HTTP "+str(status)) from None
+                print("retrying private transfer after HTTP "+str(status),flush=True)
+                time.sleep(2)
+            except Exception as e:
+                package.unlink(missing_ok=True)
+                if attempt: raise RuntimeError("private package transfer unavailable: "+type(e).__name__) from None
+                print("retrying private transfer after "+type(e).__name__, flush=True)
+                time.sleep(2)
     print("PASS: exact private candidate bytes verified", flush=True)
     spec = importlib.util.spec_from_file_location("verified_download", Path(__file__).with_name("install-ci-ra1.py"))
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
