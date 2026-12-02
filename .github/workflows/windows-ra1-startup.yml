@@ -1,0 +1,64 @@
+name: Red Alert 1 isolated startup diagnostic
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/windows-ra1-startup.yml'
+      - 'agent/internal/serviceipc/windows_ra1_isolated_startup_test.go'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: battle-ex-ra1-startup-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  isolated-startup:
+    if: github.ref == 'refs/heads/master'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    env:
+      BATTLE_DUAL_MODE: ra1
+      BATTLE_DUAL_ROLE: a
+      BATTLE_RA1_STARTUP_ONLY: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Obtain reviewed freeware game without executing installer
+        run: python scripts/install-ci-ra1.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+      - name: Isolated native startup comparison
+        working-directory: agent
+        shell: pwsh
+        run: |
+          go test -v -count=1 -timeout=360s -run '^TestRA1(StartupCaptionSafety|IsolatedStartup)$' ./internal/serviceipc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Remove only disposable game processes and rules
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'battle-ex-ra1-ci'
+          foreach ($variant in @('gdi','auto')) {
+            $game = [IO.Path]::GetFullPath((Join-Path $root "startup-$variant\ra95-spawn.exe"))
+            $group = "BattleEX RA1 Startup $variant"
+            $live = @(Get-CimInstance Win32_Process -Filter "Name='ra95-spawn.exe'" | Where-Object { $_.ExecutablePath -eq $game })
+            foreach ($p in $live) { Stop-Process -Id $p.ProcessId -Force }
+            if (@(Get-CimInstance Win32_Process -Filter "Name='ra95-spawn.exe'" | Where-Object { $_.ExecutablePath -eq $game }).Count -ne 0) { throw "Startup game process cleanup incomplete" }
+            $rules = @(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object { $_.Group -eq $group })
+            foreach ($rule in $rules) {
+              $app = Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule
+              if ($app.Program -ne $game) { throw 'Unexpected firewall rule scope' }
+              $rule | Remove-NetFirewallRule
+            }
+            if (@(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object { $_.Group -eq $group }).Count -ne 0) { throw 'Startup rule cleanup incomplete' }
+          }
+          if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+          if (Test-Path -LiteralPath $root) { throw 'Startup installation cleanup incomplete' }
+          Write-Host 'PASS: disposable startup processes, rules and game files removed'
