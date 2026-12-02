@@ -43,3 +43,10 @@ Tokyo environment check: Linux x86_64, no /dev/kvm, 2 vCPU, about 427 MiB availa
 The branch adds a read-only 32-bit native Windows probe (scripts/probe-windows-legacy-graphics.ps1), and a separate two-peer workflow (.github/workflows/windows-legacy-graphics-probe.yml) that tests the active interactive desktop and stock Direct3D 8 device creation and presentation. It does not execute the game, install wrappers, inject inputs, or download proprietary game content. The CI result was not available at the time of recording: remote status queries failed to establish an SSH session. Do not infer readiness or game compatibility from the commit alone.
 
 G6B.3 remains OPEN. The next meaningful acceptance requires two authorized, functioning Windows game installations and observed in-game room discovery/join, not another synthetic TCP/UDP test. No production network policy was changed.
+
+
+### Dual hosted Windows readiness: PASSED (2026-12-02)
+
+[Run 46803306100](https://github.com/xzcode/battle-ex/actions/runs/46803306100), commit `aa70def3abb414fc717a747c62bff9b6992e9dc1`, completed both hosted windows-2025 jobs successfully. The logs of [peer A](https://github.com/xzcode/battle-ex/actions/runs/46803306100/job/143194940852) and [peer B](https://github.com/xzcode/battle-ex/actions/runs/46803306100/job/143194941300) independently confirm x86 process execution, active session 2, WinSta0/Default interactive input desktop, visible window, native system D3D8 creation, display mode and device HRESULT 0, and three successful Present calls. Thus hosted Windows runners are the chosen execution environment; Tokyo does not need a Windows VM and its KVM limitations are irrelevant to this execution plan.
+
+These were native graphics probes, not game processes, and do not certify a particular game rendering wrapper or game menus. The existing candidate package has not yet been installed on a runner. G6B.3 remains open until authorized game inputs can be supplied without public distribution and both real game clients create/discover/join the same room. Reuse the verified dual-peer coordinator rather than adding another synthetic network acceptance test.
