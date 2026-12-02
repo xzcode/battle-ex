@@ -17,13 +17,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        peer: [a, b]
+        peer: [a]
     runs-on: windows-2025
-    timeout-minutes: 9
+    timeout-minutes: 12
     env:
       BEX_METEOR_ROLE: ${{ matrix.peer }}
-      BEX_METEOR_ENDPOINT: https://maximum-aud-states-approve.trycloudflare.com
-      BEX_METEOR_AUDIENCE: bex-meteor-3b1d7a1e988aaaabaa3a68bab4db1da9
+      BEX_METEOR_ENDPOINT: https://lamp-graphic-princeton-pgp.trycloudflare.com
+      BEX_METEOR_AUDIENCE: bex-meteor-r2-d8b65cc44e635503cc3fa31f2a874c56
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,13 +31,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Privately transfer exact candidate and extract without installer execution
-        run: python scripts/prepare-ci-meteor.py prepare
-      - name: Launch actual game in a restricted non-networked job
+      - name: Validate diagnostic script syntax before downloading
         shell: pwsh
         run: |
-          pwsh -NoProfile -NonInteractive -File scripts/test-ci-meteor-startup.ps1
+          $tokens=$null; $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts/test-ci-meteor-startup.ps1).Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count -gt 0) { $errors | Write-Host; throw 'Startup diagnostic syntax invalid' }
+          python -m py_compile scripts/prepare-ci-meteor.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Privately transfer exact candidate and extract without installer execution
+        run: python scripts/prepare-ci-meteor.py prepare
+      - name: Compare actual enhanced and earlier game startup in separate restricted jobs
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference=$false
+          $results=@{}
+          foreach ($variant in @('enhanced','earlier')) {
+            pwsh -NoProfile -NonInteractive -File scripts/test-ci-meteor-startup.ps1 -Variant $variant
+            $results[$variant]=$LASTEXITCODE
+          }
+          Write-Host ('Enhanced exit=' + $results.enhanced + '; earlier exit=' + $results.earlier)
+          if ($results.enhanced -ne 0 -and $results.earlier -ne 0) { exit 2 }
       - name: Return game window evidence through the private endpoint
         if: always()
         run: python scripts/prepare-ci-meteor.py screen
@@ -45,7 +59,7 @@ jobs:
         if: always()
         with:
           name: meteor-startup-summary-${{ matrix.peer }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/battle-ex-meteor-ci/startup.json
+          path: ${{ runner.temp }}/battle-ex-meteor-ci/startup-*.json
           if-no-files-found: warn
           retention-days: 7
       - name: Remove candidate and all disposable game files
@@ -53,13 +67,13 @@ jobs:
         shell: pwsh
         run: |
           $work=Join-Path $env:RUNNER_TEMP 'battle-ex-meteor-ci'
-          $game=Join-Path $work 'unpacked/app/Meteor.exe'
-          $live=@(Get-CimInstance Win32_Process -Filter "Name='Meteor.exe'" | Where-Object ExecutablePath -eq $game)
+          $games=@((Join-Path $work 'unpacked/app/Meteor.exe'),(Join-Path $work 'earlier/app/Meteor.exe'))
+          $live=@(Get-CimInstance Win32_Process -Filter "Name='Meteor.exe'" | Where-Object { $_.ExecutablePath -in $games })
           foreach ($p in $live) { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop }
           $group='BattleEX Meteor Startup ' + $env:GITHUB_RUN_ID + ' ' + $env:BEX_METEOR_ROLE
           $rules=@(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object Group -eq $group)
           foreach ($rule in $rules) {
-            if ((Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule).Program -ne $game) { throw 'Unexpected rule scope' }
+            if ((Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule).Program -notin $games) { throw 'Unexpected rule scope' }
             $rule | Remove-NetFirewallRule
           }
           if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }

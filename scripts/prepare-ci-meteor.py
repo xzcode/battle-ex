@@ -22,6 +22,7 @@ FILES = {
     "Meteor.exe": "baebb6d59e6da61e03660c57c31f842f8a3ec157f07d1e2f9bf8d78373a58619",
     "ddfix.dll": "536d47c4d1015b031dd2ae2263c1ae987f16ca1aef31648e233b2dcede5be0aa",
     "server.cfg": "2111b22626d59e5429e9a66c19552a67faaff07db81dc36a78d96dc49a7fd3c4",
+    "D3DX9_43.dll": "0b28546be22c71834501f7d7185ede5d79742457331c7ee09efc14490dd64f5f",
 }
 EXTRACTOR = ("https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-windows.zip",
              "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065", 2 * 1024 * 1024)
@@ -51,10 +52,10 @@ def token():
     with opener.open(req, timeout=20) as response:
         return json.load(response)["value"]
 
-def request(path, data=None, content_type=None):
+def request(path, data=None, content_type=None, role=None):
     headers = {"Authorization": "Bearer " + token(), "Cache-Control":"no-cache, no-store"}
     if content_type: headers["Content-Type"]=content_type
-    return opener.open(urllib.request.Request(ENDPOINT + path + "/" + ROLE,data=data,headers=headers),timeout=90)
+    return opener.open(urllib.request.Request(ENDPOINT + path + "/" + (role or ROLE),data=data,headers=headers),timeout=90)
 
 def digest(path):
     with path.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
@@ -102,19 +103,40 @@ def prepare():
     game = ROOT/"unpacked/app"
     for name, expected in FILES.items():
         if digest(game/name)!=expected: raise RuntimeError("unexpected selected game file: "+name)
-    print("PASS: extracted selected Meteor.exe, renderer and server configuration",flush=True)
+    print("PASS: extracted enhanced Meteor.exe, renderer and configuration",flush=True)
+    # The installer contains an earlier unmodified file entry with the same
+    # name. Extract only those entries separately, preserve both exact files,
+    # and use an independent copy of the game data for the earlier trial.
+    subprocess.run([str(exe),"--extract","--test","--language","chinesesimp",
+                    "--collisions","rename","--no-extract-unknown",
+                    "--include","app/Meteor.exe","--output-dir",str(ROOT/"collision"),str(package)],
+                   cwd=ROOT,env=env,timeout=180,check=True,stdout=subprocess.DEVNULL)
+    earlier=ROOT/"collision/app/Meteor.exe$0"
+    if digest(earlier)!="289afb0aa44a47921d167fc24d6d404c60d6d00c299ac27d45fc61e16231b498":
+        raise RuntimeError("earlier archive entry digest mismatch")
+    if digest(ROOT/"collision/app/Meteor.exe")!=FILES["Meteor.exe"]:
+        raise RuntimeError("final archive entry digest mismatch")
+    alt=ROOT/"earlier/app"
+    shutil.copytree(game,alt)
+    shutil.copyfile(earlier,alt/"Meteor.exe")
+    if digest(alt/"Meteor.exe")!=digest(earlier):
+        raise RuntimeError("earlier copied executable digest mismatch")
+    shutil.rmtree(ROOT/"collision")
+    print("PASS: verified both original archive entries; separate data directories",flush=True)
     package.unlink(); archive.unlink(); exe.unlink()
 
 def screen():
-    path=ROOT/"window.png"
-    if not path.is_file():
-        print("No foreground game window image available.");return
-    if path.stat().st_size > 4*1024*1024:
-        raise RuntimeError("private image limit exceeded")
-    with request("/screen",data=path.read_bytes(),content_type="image/png") as r:
-        if r.status!=201: raise RuntimeError("private evidence upload failed")
-    path.unlink()
-    print("PASS: game window evidence returned privately")
+    # Same runner, two private evidence slots. a=enhanced, b=earlier.
+    for variant, role in (("enhanced","a"),("earlier","b")):
+        path=ROOT/("window-"+variant+".png")
+        if not path.is_file():
+            print("No foreground window image for "+variant);continue
+        if path.stat().st_size > 4*1024*1024:
+            raise RuntimeError("private image limit exceeded")
+        with request("/screen",data=path.read_bytes(),content_type="image/png",role=role) as r:
+            if r.status!=201: raise RuntimeError("private evidence upload failed")
+        path.unlink()
+        print("PASS: private "+variant+" window evidence returned")
 
 if __name__=="__main__":
     try:

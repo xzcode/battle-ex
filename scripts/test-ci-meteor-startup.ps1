@@ -1,16 +1,17 @@
 # Isolated actual game startup (not a lobby/gameplay test).
 # The downloaded installer is never executed. No Battle EX tokens are issued.
 [CmdletBinding()]
-param()
+param([ValidateSet('enhanced','earlier')][string]$Variant='enhanced')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne 'xzcode/battle-ex' -or $env:GITHUB_REF -ne 'refs/heads/test/meteor-907-preflight') { throw 'Disposable hosted CI required.' }
 $work = Join-Path $env:RUNNER_TEMP 'battle-ex-meteor-ci'
-$game = Join-Path $work 'unpacked/app/Meteor.exe'
+$game = if ($Variant -eq 'enhanced') { Join-Path $work 'unpacked/app/Meteor.exe' } else { Join-Path $work 'earlier/app/Meteor.exe' }
+$expected = if ($Variant -eq 'enhanced') {'baebb6d59e6da61e03660c57c31f842f8a3ec157f07d1e2f9bf8d78373a58619'} else {'289afb0aa44a47921d167fc24d6d404c60d6d00c299ac27d45fc61e16231b498'}
 $hash = (Get-FileHash -LiteralPath $game -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($hash -ne 'baebb6d59e6da61e03660c57c31f842f8a3ec157f07d1e2f9bf8d78373a58619') { throw 'Game hash changed.' }
+if ($hash -ne $expected) { throw 'Game hash changed.' }
 $group = 'BattleEX Meteor Startup ' + $env:GITHUB_RUN_ID + ' ' + $env:BEX_METEOR_ROLE
-$report = [ordered]@{ schema='battle-ex.meteor-startup.v1'; role=$env:BEX_METEOR_ROLE; executableSha256=$hash; installerExecuted=$false; networkIsolation=$false; restrictedLaunch=$false; defenderScan='unavailable'; aliveAfter15s=$false; windowVisible=$false; foregroundGameWindow=$false; privateScreenshot=$false; stage='preflight'; startupPassed=$false; exitCode=$null }
+$report = [ordered]@{ schema='battle-ex.meteor-startup.v2'; variant=$Variant; role=$env:BEX_METEOR_ROLE; executableSha256=$hash; installerExecuted=$false; networkIsolation=$false; restrictedLaunch=$false; defenderScan='unavailable'; aliveAfter15s=$false; windowVisible=$false; foregroundGameWindow=$false; privateScreenshot=$false; stage='preflight'; startupPassed=$false; exitCode=$null; exitStatusHex=$null; elapsedMs=$null; missingX86Imports=@(); importPresence=@(); interservRegistry32Present=$null; crashEvents=@(); diagnosticError=$null; processHandleRetained=$false; windowEverVisible=$false }
 $proc = $null
 $handle = $null
 Add-Type -AssemblyName System.Drawing
@@ -65,7 +66,11 @@ public sealed class MeteorRestrictedProcess : IDisposable {
     [DllImport("user32.dll",SetLastError=true)] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd,out RECT rect);
     public uint Pid {get; private set;}
-    IntPtr job;
+    IntPtr job, process;
+    [DllImport("kernel32.dll",SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle,uint milliseconds);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr process,out uint code);
+    public bool Exited { get { uint r=WaitForSingleObject(process,0); if(r==0)return true; if(r==258)return false; throw new Win32Exception(Marshal.GetLastWin32Error(),"WaitForSingleObject"); } }
+    public uint ExitCode { get { if(!Exited)throw new InvalidOperationException("Process still active"); uint code; Check(GetExitCodeProcess(process,out code),"GetExitCodeProcess"); return code; } }
     static void Check(bool v,string step) { if(!v)throw new Win32Exception(Marshal.GetLastWin32Error(),step); }
     public static MeteorRestrictedProcess Start(string exe,string cwd,string[] environment) {
         IntPtr parent=IntPtr.Zero, token=IntPtr.Zero, sid=IntPtr.Zero, env=IntPtr.Zero;
@@ -93,6 +98,7 @@ public sealed class MeteorRestrictedProcess : IDisposable {
             Check(AssignProcessToJobObject(result.job,pi.process),"AssignProcessToJobObject");
             Check(ResumeThread(pi.thread)!=0xFFFFFFFF,"ResumeThread");
             result.Pid=pi.pid;
+            result.process=pi.process;pi.process=IntPtr.Zero;
             return result;
         } catch {
             if(pi.process!=IntPtr.Zero)TerminateProcess(pi.process,1);
@@ -106,7 +112,7 @@ public sealed class MeteorRestrictedProcess : IDisposable {
             if(parent!=IntPtr.Zero)CloseHandle(parent);
         }
     }
-    public void Dispose() { if(job!=IntPtr.Zero){CloseHandle(job);job=IntPtr.Zero;} }
+    public void Dispose() { if(job!=IntPtr.Zero){CloseHandle(job);job=IntPtr.Zero;} if(process!=IntPtr.Zero){WaitForSingleObject(process,5000);CloseHandle(process);process=IntPtr.Zero;} }
 }
 '@
 try {
@@ -128,6 +134,17 @@ try {
             $report.defenderScan='completed-no-reported-detection'
         }
     }
+    $report.stage='dependency-inventory'
+    $imports=@('KERNEL32.dll','USER32.dll','d3d8.dll','WINMM.dll','DINPUT.dll','DSOUND.dll','AVIFIL32.dll','GDI32.dll','ADVAPI32.dll','ole32.dll','WS2_32.dll','snmpapi.dll')
+    if ($Variant -eq 'enhanced') {$imports+=@('ddfix.dll','DINPUT8.dll','d3d9.dll','d3dx9_43.dll','PSAPI.dll','CRYPT32.dll','SHELL32.dll','IMM32.dll','msvcrt.dll','msvcp60.dll','ntdll.dll')}else{$imports+=@('DDRAW.dll')}
+    foreach ($dll in $imports) {
+        $app=Test-Path -LiteralPath (Join-Path (Split-Path $game) $dll) -PathType Leaf
+        $system=Test-Path -LiteralPath (Join-Path (Join-Path $env:WINDIR 'SysWOW64') $dll) -PathType Leaf
+        $report.importPresence+=@{name=$dll; app=$app; systemX86=$system}
+        if (-not ($app -or $system)) {$report.missingX86Imports+=@($dll)}
+    }
+    $key=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::Registry32)
+    try {$sub=$key.OpenSubKey('SOFTWARE\InterServ\Meteor');$report.interservRegistry32Present=($null -ne $sub);if ($null -ne $sub) {$sub.Dispose()}}finally{$key.Dispose()}
     $report.stage='restricted-launch'
     $safeEnv = @()
     foreach($key in @('SystemRoot','WINDIR','SystemDrive','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA','ProgramFiles','ProgramFiles(x86)','CommonProgramFiles','CommonProgramFiles(x86)','COMPUTERNAME','USERNAME','USERDOMAIN','HOMEDRIVE','HOMEPATH','PUBLIC','ProgramData','COMSPEC','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS','PATHEXT')) {
@@ -135,18 +152,22 @@ try {
         if ($null -ne $value) { $safeEnv += "$key=$value" }
     }
     $safeEnv += "PATH=$env:WINDIR\System32;$env:WINDIR"
+    $launchAt=[DateTime]::Now
+    $watch=[Diagnostics.Stopwatch]::StartNew()
     $handle = [MeteorRestrictedProcess]::Start($game,(Split-Path $game),[string[]]$safeEnv)
     $report.restrictedLaunch=$true
-    $proc = Get-Process -Id $handle.Pid -ErrorAction Stop
+    $report.processHandleRetained=$true
     $report.stage='observe'
-    $watch=[Diagnostics.Stopwatch]::StartNew()
     while ($watch.Elapsed.TotalSeconds -lt 25) {
-        $proc.Refresh()
-        if ($proc.HasExited) { $report.exitCode=$proc.ExitCode;break }
+        if ($handle.Exited) {break}
         if ($watch.Elapsed.TotalSeconds -ge 15) { $report.aliveAfter15s=$true }
-        $hwnd=$proc.MainWindowHandle
-        if ($hwnd -ne [IntPtr]::Zero -and [MeteorRestrictedProcess]::IsWindowVisible($hwnd)) { $report.windowVisible=$true }
-        if ($report.aliveAfter15s -and $report.windowVisible) {
+        $hwnd=[IntPtr]::Zero
+        $p=Get-Process -Id $handle.Pid -ErrorAction SilentlyContinue
+        if ($null -ne $p) {try {$hwnd=$p.MainWindowHandle}finally{$p.Dispose()}}
+        $visible=($hwnd -ne [IntPtr]::Zero -and [MeteorRestrictedProcess]::IsWindowVisible($hwnd))
+        if ($visible) {$report.windowEverVisible=$true}
+        $report.windowVisible=($report.aliveAfter15s -and $visible)
+        if ($visible -and ((-not $report.privateScreenshot) -or $report.windowVisible)) {
             $fg=[MeteorRestrictedProcess]::GetForegroundWindow()
             [uint32]$owner=0
             [void][MeteorRestrictedProcess]::GetWindowThreadProcessId($fg,[ref]$owner)
@@ -161,28 +182,56 @@ try {
                             try {
                                 $g=[Drawing.Graphics]::FromImage($bmp)
                                 try {$g.CopyFromScreen($rect.Left,$rect.Top,0,0,$bmp.Size)}finally{$g.Dispose()}
-                                $bmp.Save((Join-Path $work 'window.png'),[Drawing.Imaging.ImageFormat]::Png)
+                                $bmp.Save((Join-Path $work ('window-'+$Variant+'.png')),[Drawing.Imaging.ImageFormat]::Png)
                                 $report.privateScreenshot=$true
                             }finally{$bmp.Dispose()}
                         }catch { Write-Host 'OPEN: game window screenshot unavailable' }
                     }
                 }
             }
-            break
+            if ($report.windowVisible) {break}
         }
-        Start-Sleep -Milliseconds 500
+        Start-Sleep -Milliseconds 150
     }
-    $report.startupPassed=$report.aliveAfter15s -and $report.windowVisible
+    $report.elapsedMs=$watch.ElapsedMilliseconds
+    if ($handle.Exited) {
+        $report.exitCode=$handle.ExitCode
+        $report.exitStatusHex=('0x{0:X8}' -f [uint32]$report.exitCode)
+        Start-Sleep -Seconds 3
+        try {
+            $events=@(Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001; StartTime=$launchAt} -ErrorAction SilentlyContinue)
+            foreach($ev in $events) {
+                $data=@{}
+                foreach($node in ([xml]$ev.ToXml()).Event.EventData.Data) {
+                    if ($null -ne $node -and $node -is [System.Xml.XmlElement]) {
+                        $attr=$node.GetAttribute('Name')
+                        if ($attr) {$data[$attr]=$node.InnerText}
+                    }
+                }
+                $name=[string]$data['AppName']
+                if (-not $name) {$name=[string]$data['P1']}
+                if ($name -ine 'Meteor.exe') {continue}
+                $module=[IO.Path]::GetFileName([string]$data['ModuleName'])
+                if ($module -notmatch '^[A-Za-z0-9_.-]{1,100}$') {$module='unavailable'}
+                $exception=[string]$data['ExceptionCode']
+                if ($exception -notmatch '^(0x)?[A-Fa-f0-9]{1,16}$') {$exception='unavailable'}
+                $report.crashEvents+=@{eventId=$ev.Id; module=$module; exceptionCode=$exception}
+                if ($report.crashEvents.Count -ge 5) {break}
+            }
+        }catch {$report.diagnosticError='event-log-read-failed'}
+    }
+    $report.startupPassed=$report.aliveAfter15s -and $report.windowVisible -and (-not $handle.Exited)
     $report.stage=if($report.startupPassed){'window-observed'}else{'startup-not-proven'}
 } catch {
     $report.stage='error-' + $report.stage
+    $report.diagnosticError=$_.Exception.GetType().Name
     Write-Host ("OPEN: " + $_.Exception.GetType().Name + ": " + $_.Exception.Message)
 } finally {
     if ($null -ne $handle) { $handle.Dispose() }
     if ($null -ne $proc) { try { [void]$proc.WaitForExit(5000) }finally{$proc.Dispose()} }
     $rules=@(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object Group -eq $group)
     if ($rules.Count -gt 0) { $rules | Remove-NetFirewallRule }
-    $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $work 'startup.json') -Encoding utf8
+    $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $work ('startup-'+$Variant+'.json')) -Encoding utf8
     $report | ConvertTo-Json -Depth 5 | Write-Output
 }
 if (-not $report.startupPassed) { exit 2 }
