@@ -807,3 +807,9 @@ pinned innoextract archive on the isolated development server;
 the temporary archive was removed. All 13 coordinator tests passed.
 Native WFP preflight acceptance is now verified. A dual-engine
 RA1 match remains OPEN pending a successful fixture run.
+
+## G6A sixth native attempt and seventh candidate (2026-12-02)
+
+[Run 46688210747](https://github.com/xzcode/battle-ex/actions/runs/46688210747) on the preceding master commit passed the pinned download, extraction, native WFP preflight, private connected /24 and five native TCP/UDP round trips on both runners. Both game processes were launched after the scoped firewall checks, but each timed out waiting for the actual process to own the intended UDP 1234 listener. No synchronized match passed. This does not establish the cause of the game startup failure.
+
+The seventh candidate retains the hash-pinned freeware distribution, scoped firewall policy, exact native listener gate and timed replay/traffic requirements. An independent extraction of the pinned package confirmed the shipped ddraw.ini defaults (including handlemouse=true and noactivateapp=false). Instead of replacing the entire file, only the three global rendering options are adjusted for windowed GDI, preserving the distribution's other settings. The stock freeware configuration already provides its own CD mode; the startup now passes only the upstream -SPAWN argument. These are candidate changes, not a proven root-cause fix. A bounded read-only failure snapshot records the actual process's window category, responsiveness, session IDs, interactivity, DirectDraw module observation and PID-scoped TCP/UDP local ports/address classes, without logging window text, remote IPs or game assets. The local RA1 Go tests passed; actual Windows acceptance still requires the next CI run.

@@ -231,3 +231,53 @@ func TestRA1GrowthRequiresRecordAndBidirectionalTraffic(t *testing.T) {
 		}
 	}
 }
+
+// ra1DDrawConfig preserves the reviewed distribution's own compatibility
+// defaults and game-specific sections. Only the three rendering options
+// required for the disposable Windows fixture are changed.
+func ra1DDrawConfig(stock []byte) ([]byte, error) {
+	text := strings.ReplaceAll(string(stock), "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	want := map[string]string{"windowed": "true", "fullscreen": "false", "renderer": "gdi"}
+	seen := map[string]bool{}
+	section := ""
+	for i, line := range lines {
+		s := strings.TrimSpace(line)
+		if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+			section = strings.ToLower(strings.TrimSpace(s[1 : len(s)-1]))
+			continue
+		}
+		if section != "ddraw" || strings.HasPrefix(s, ";") || strings.HasPrefix(s, "#") {
+			continue
+		}
+		key, _, ok := strings.Cut(s, "=")
+		key = strings.ToLower(strings.TrimSpace(key))
+		value, selected := want[key]
+		if !ok || !selected {
+			continue
+		}
+		if seen[key] {
+			return nil, fmt.Errorf("duplicate stock ddraw setting %s", key)
+		}
+		seen[key] = true
+		lines[i] = key + "=" + value
+	}
+	if len(seen) != len(want) {
+		return nil, fmt.Errorf("incomplete stock ddraw configuration")
+	}
+	return []byte(strings.Join(lines, "\r\n")), nil
+}
+
+func TestRA1DDrawPreservesStockCompatibility(t *testing.T) {
+	stock := "[ddraw]\r\nwindowed=false\r\nfullscreen=false\r\nrenderer=auto\r\nhandlemouse=true\r\nnoactivateapp=false\r\n; stock comment\r\n[ra95]\r\nmaxgameticks=120\r\n"
+	got, err := ra1DDrawConfig([]byte(stock))
+	want := strings.Replace(strings.Replace(stock, "windowed=false", "windowed=true", 1), "renderer=auto", "renderer=gdi", 1)
+	if err != nil || string(got) != want {
+		t.Fatalf("stock renderer settings not preserved: %v %q", err, got)
+	}
+	for _, invalid := range []string{"[ddraw]\nwindowed=false\n", stock + "[ddraw]\nrenderer=auto\n"} {
+		if _, err := ra1DDrawConfig([]byte(invalid)); err == nil {
+			t.Fatal("incomplete or ambiguous stock renderer configuration accepted")
+		}
+	}
+}

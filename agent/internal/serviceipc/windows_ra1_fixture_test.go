@@ -49,6 +49,44 @@ func ra1SHA(t *testing.T, path, expected string) []byte {
 	return data
 }
 
+// ra1StartupSnapshot is diagnostic only. It never satisfies the game-port
+// gate. Output is restricted to the launched PID, normalized local
+// endpoint classes, and non-sensitive window/session metadata.
+func ra1StartupSnapshot(t *testing.T, pid int, localIP string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	script := fmt.Sprintf(`$ErrorActionPreference='Stop'
+$gamePid=%d
+$localIP='%s'
+$p=Get-Process -Id $gamePid -ErrorAction Stop
+$window='none'
+$title=$p.MainWindowTitle
+if($p.MainWindowHandle -ne 0){
+  $window='present'
+  if($title -match 'error|fatal|failed|missing|exception|cannot'){ $window='error-like' }
+  elseif($title -match 'Red Alert'){ $window='game-title' }
+}
+$udp=@(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetUDPEndpoint -Filter "OwningProcess = $gamePid" | ForEach-Object {
+  $kind=if($_.LocalAddress -eq $localIP){'overlay'}elseif($_.LocalAddress -in @('0.0.0.0','::')){'wildcard'}else{'other'}
+  @{port=[int]$_.LocalPort;addressClass=$kind}
+})
+$tcp=@(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetTCPConnection -Filter "OwningProcess = $gamePid" | ForEach-Object { @{port=[int]$_.LocalPort;state=[string]$_.State} })
+$draw='unknown'
+try {
+  $modules=@($p.Modules | Where-Object {$_.ModuleName -ieq 'ddraw.dll'})
+  $draw=if($modules.Count -gt 0){'loaded'}else{'not-observed'}
+} catch {}
+@{gameSession=$p.SessionId;runnerSession=(Get-Process -Id $PID).SessionId;interactive=[Environment]::UserInteractive;window=$window;responding=$p.Responding;ddraw=$draw;udp=$udp;tcp=$tcp} | ConvertTo-Json -Compress -Depth 5
+`, pid, localIP)
+	out, err := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script).Output()
+	if err != nil || len(out) > 8192 || !json.Valid(out) {
+		t.Logf("RA1 startup snapshot unavailable (process exited, query failed or invalid result)")
+		return
+	}
+	t.Logf("RA1 startup snapshot: %s", strings.TrimSpace(string(out)))
+}
+
 func runRA1Fixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier func(string), peerStatus func() (roomnet.PeerStatus, bool)) ra1Result {
 	t.Helper()
 	root := os.Getenv("BATTLE_CI_RA1_DIR")
@@ -63,12 +101,19 @@ func runRA1Fixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier 
 	if err != nil {
 		t.Fatal(err)
 	}
+	stockDDraw, err := os.ReadFile(filepath.Join(root, "ddraw.ini"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ddraw, err := ra1DDrawConfig(stockDDraw)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, content := range map[string][]byte{
 		"spawnmap.ini": data,
 		"spawn.ini":    []byte(settings),
-		// Use the distribution's existing cnc-ddraw compatibility renderer.
-		// Windowed GDI avoids needing a physical GPU, not a mock engine.
-		"ddraw.ini": []byte("[ddraw]\r\nwindowed=true\r\nfullscreen=false\r\nrenderer=gdi\r\nwidth=640\r\nheight=400\r\nmaxfps=30\r\nhandlemouse=false\r\nnoactivateapp=true\r\nsinglecpu=true\r\nmaxgameticks=120\r\n"),
+		// Use the package's original renderer defaults, with windowed GDI.
+		"ddraw.ini": ddraw,
 	} {
 		if err = os.WriteFile(filepath.Join(root, name), content, 0600); err != nil {
 			t.Fatal(err)
@@ -130,7 +175,9 @@ func runRA1Fixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier 
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, "-SPAWN", "-CD.")
+	// The reviewed freeware distribution already sets its own CD mode.
+	// Use the upstream spawner's documented argument without overriding it.
+	cmd := exec.Command(exe, "-SPAWN")
 	cmd.Dir = root
 	cmd.Stdout, cmd.Stderr = output, output
 	for _, item := range os.Environ() {
@@ -161,6 +208,9 @@ func runRA1Fixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier 
 		}
 	}
 	defer func() {
+		if t.Failed() {
+			ra1StartupSnapshot(t, cmd.Process.Pid, localIP)
+		}
 		_ = cmd.Process.Kill()
 		select {
 		case <-done:
