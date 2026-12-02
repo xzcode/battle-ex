@@ -32,3 +32,14 @@ Use two independently authorized installations of the same licensed version on d
 5. Only after both base paths succeed, test direct-to-relay failover with the actual game remaining in the same session. Record native socket ownership, authenticated overlay counters, and observed game state. Require room withdrawal and adapter cleanup. No simulated sockets, package checks, or TCP/UDP baseline alone count as game compatibility.
 
 No native game run or game-specific production change was made in this preflight. Windows desktop/client entitlement and trusted acquisition are still open prerequisites.
+
+
+## G6B.3 environment readiness follow-up (2026-12-02)
+
+A contemporary report of InterServ's official announcement dated July 31, 2003 confirms that 9.07 Turbo was offered for free client download and public testing: https://games.sina.com.cn/newgames/2003/07/07314084.shtml . The 409.28 MiB local candidate matches the size and version description of a later community repack, but that is not an authenticated publisher checksum, evidence of perpetual permission, or a safety endorsement. No new game content has been acquired or uploaded.
+
+Tokyo environment check: Linux x86_64, no /dev/kvm, 2 vCPU, about 427 MiB available RAM and 19 GiB free disk at the time of inspection. It is not suitable for two native Windows graphical VMs. Do not install emulation or replace the shared server OS.
+
+The branch adds a read-only 32-bit native Windows probe (scripts/probe-windows-legacy-graphics.ps1), and a separate two-peer workflow (.github/workflows/windows-legacy-graphics-probe.yml) that tests the active interactive desktop and stock Direct3D 8 device creation and presentation. It does not execute the game, install wrappers, inject inputs, or download proprietary game content. The CI result was not available at the time of recording: remote status queries failed to establish an SSH session. Do not infer readiness or game compatibility from the commit alone.
+
+G6B.3 remains OPEN. The next meaningful acceptance requires two authorized, functioning Windows game installations and observed in-game room discovery/join, not another synthetic TCP/UDP test. No production network policy was changed.
