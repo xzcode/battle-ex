@@ -1,0 +1,34 @@
+# G6B: Meteor Butterfly Sword .NET 9.07 — candidate acceptance
+
+Status (2026-12-02): STATIC PREFLIGHT PASSED; NATIVE WINDOWS LAN / GAMEPLAY NOT RUN.
+Baseline Battle EX master: `3b844ae227ae7ca83463bf1292f2cd5bd3f78cae`.
+The last RA1 run [46688210747](https://github.com/xzcode/battle-ex/actions/runs/46688210747) failed all three fixture jobs; no new RA1 match acceptance is asserted. Previous native relay, ICE, Teeworlds and HLDS results remain recorded in GAME_COMPATIBILITY_MATRIX.md.
+
+## Candidate inspection
+
+A pre-existing locally stored 429,158,415-byte Inno Setup candidate reported internal version 9.07.16, setup data version 5.5.0.1 (Unicode). Its PE32 header has no Authenticode security directory. The candidate is not claimed to be publisher-signed, malware-free, or independently authorized for redistribution. SHA-256 identifies bytes; it is not proof of provenance.
+
+| Item | SHA-256 |
+| --- | --- |
+| Installer | b86278ee25f4ae108f63f7696801dac858ff87ceaab54e2a9384aba8544c9318 |
+| Final Simplified Chinese Meteor.exe (1,945,600 bytes) | baebb6d59e6da61e03660c57c31f842f8a3ec157f07d1e2f9bf8d78373a58619 |
+| server.cfg (161 bytes) | 2111b22626d59e5429e9a66c19552a67faaff07db81dc36a78d96dc49a7fd3c4 |
+| ddfix.dll (2,958,848 bytes) | 536d47c4d1015b031dd2ae2263c1ae987f16ca1aef31648e233b2dcede5be0aa |
+
+The official innoextract 1.9 Linux archive was checked against the upstream SHA-256 manifest (008efe5011476ccc4aae17c3e22038b5a1bc5c7aad2b9d4d869537bf3874d21f) and published MD5. See https://constexpr.org/innoextract/files/innoextract-1.9/ . No claim of independent OpenPGP signature verification is made.
+
+On an authorized Linux development host, the extractor ran under the unprivileged nobody account. The complete archive `--list --test --list-sizes` check exited zero. A separate targeted extraction selected the Simplified Chinese final Meteor.exe, server.cfg and ddfix.dll; overwritten entries exist, so the final selected bytes matter. The transient installer copies and extracted game files were removed after each check. No game executable, installer or bundled DirectX installer was run, and no game files were uploaded or committed.
+
+Static PE inspection: Meteor.exe is x86 PE32 GUI; the import table includes WS2_32.dll, d3d8.dll, ddfix.dll, DINPUT.dll and DSOUND.dll. DirectPlay does not appear as an explicit imported DLL; dynamically loaded libraries and actual socket protocols remain unknown. The server.cfg file holds match rules (including player count and match duration) rather than a network endpoint. No port number, discovery codec, or IPX assumption is supported by this inspection.
+
+## Native Windows acceptance
+
+Use two independently authorized installations of the same licensed version on disposable Windows machines with an interactive desktop or an explicitly verified working game session. Do not publish game binaries, serials, archives, or publisher credentials as repository files, artifacts, or logs. Do not run the unsigned candidate on a shared developer host. Do not automatically fetch proprietary game content in a public workflow.
+
+1. Verify executable version and SHA-256 on both Windows hosts; confirm the game launches and its LAN menu is usable. Check rendering/input separately from network acceptance.
+2. Start a stock LAN room A on a baseline private LAN. Observe the actual game process UDP endpoints and TCP connections (e.g. Get-NetUDPEndpoint and Get-NetTCPConnection filtered by exact process ID), plus authorized local packet capture to distinguish unicast, multicast, broadcast, and legacy transport. Compare idle, lobby creation, browser refresh, join, and actual gameplay. Capture only fixture traffic and do not upload payloads. Record effective ports and adapter selection; do not guess them from Warcraft or RA1.
+3. Create a private Battle EX room and reproduce the observed transport over the signed connected /24. Keep exact-peer authorization; add a narrow game discovery profile only if actual observed traffic requires it. Do not broaden generic broadcast or allow arbitrary external peers.
+4. A creates a real room; B must see it in the actual LAN browser, join, load the same map, and exchange actual player inputs/state. Establish a same-session at least 120-second run separately over forced relay and direct ICE. Track any disconnect or resynchronization.
+5. Only after both base paths succeed, test direct-to-relay failover with the actual game remaining in the same session. Record native socket ownership, authenticated overlay counters, and observed game state. Require room withdrawal and adapter cleanup. No simulated sockets, package checks, or TCP/UDP baseline alone count as game compatibility.
+
+No native game run or game-specific production change was made in this preflight. Windows desktop/client entitlement and trusted acquisition are still open prerequisites.
