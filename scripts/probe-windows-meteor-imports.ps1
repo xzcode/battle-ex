@@ -24,7 +24,7 @@ public static class MeteorSystemLoader {
     [DllImport("kernel32.dll", CharSet=CharSet.Ansi, ExactSpelling=true, SetLastError=true)]
     public static extern IntPtr GetProcAddress(IntPtr module, string name);
     [DllImport("kernel32.dll", ExactSpelling=true)] public static extern uint GetACP();
-    [DllImport("kernel32.dll", ExactSpelling=true)] public static extern uint GetSystemDefaultLangID();
+    [DllImport("kernel32.dll", ExactSpelling=true)] public static extern ushort GetSystemDefaultLangID();
 }
 '@
 # These are the direct system imports observed in the original PE tables.
