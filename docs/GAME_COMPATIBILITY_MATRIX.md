@@ -215,7 +215,7 @@ game. Actual game join and synchronization are not yet verified.
 The custom room used the original Windows /32 address plus peer host
 routes, unlike the verified connected /24 discovery room. The exact
 cause has not been proven by the first run. The new candidate pins
-[Network Core EX ff72a492](https://github.com/xzcode/network-core-ex/commit/ff72a492b3b2947a59dac168916adfa7d13661a9)
+[EX Network Core ff72a492](https://github.com/xzcode/ex-network-core/commit/ff72a492b3b2947a59dac168916adfa7d13661a9)
 from its isolated connected-room branch. Native Windows unicast rooms
 now opt into a connected private /24 derived from the verified signed
 snapshot. The core checks the full room prefix for route conflicts

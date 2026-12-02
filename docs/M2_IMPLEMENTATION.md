@@ -2,7 +2,7 @@
 
 ## Scope and architecture
 
-EX Battle owns account/room/device authority; the pinned Network Core EX candidate
+EX Battle owns account/room/device authority; the pinned EX Network Core candidate
 (`9941a2f9255f41fb80e9d15275153a28c02607f8`,
 Go module version `v0.0.0-20261127080738-9941a2f9255f`) owns the
 encrypted tunnel, packet guard, ICE/STUN, WSS relay and signaling. There is no
@@ -26,7 +26,7 @@ double-NAT reliability remains unapproved.
   pinned Battle issuer before engine configuration. Old or inconsistent
   revisions and invalid signatures/leases fail closed. No user-provided peer
   list, arbitrary subnet forwarding, unrestricted broadcast or plaintext fallback.
-- Pair-scoped Ed25519 relay leases are compatible with Network Core EX; the
+- Pair-scoped Ed25519 relay leases are compatible with EX Network Core; the
   Battle relay also checks the live authority through an authenticated TLS
   endpoint on connection and once per second for active connections. It rejects
   old topology generations, expired grants and failed authority requests. A

@@ -49,7 +49,7 @@ The profile is a candidate for classic LAN discovery, based on publicly
 documented implementations such as
 https://github.com/Qyperion/WC3LanGame; it is not a certified game version.
 
-Linux uses existing Network Core EX discovery codec/guard. Windows candidate
+Linux uses existing EX Network Core discovery codec/guard. Windows candidate
 uses Wintun with the room's connected /24 only in this mode; preflight rejects
 overlapping non-default routes throughout the subnet. WireGuard exact peer
 authorization, guard and allowlisted UDP codec remain in place. Windows does
