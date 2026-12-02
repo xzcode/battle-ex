@@ -281,3 +281,52 @@ func TestRA1DDrawPreservesStockCompatibility(t *testing.T) {
 		}
 	}
 }
+
+// Classify only known startup error patterns; raw third-party window text,
+// addresses, paths, and arbitrary messages are never put in CI logs.
+func ra1WindowMessageKind(message string) string {
+	s := strings.ToLower(strings.TrimSpace(message))
+	switch {
+	case s == "":
+		return "empty"
+	case strings.Contains(s, "primary video buffer"):
+		return "video-buffer"
+	case strings.Contains(s, "video mode"), strings.Contains(s, "display mode"):
+		return "video-mode"
+	case strings.Contains(s, "unable to read scenario"), strings.Contains(s, "scenario not found"):
+		return "scenario"
+	case strings.Contains(s, "please insert"), strings.Contains(s, "cd-rom"):
+		return "disc-request"
+	case strings.Contains(s, "version of windows"):
+		return "windows-version"
+	case strings.Contains(s, "missing"), strings.Contains(s, "file not found"):
+		return "missing-content"
+	case strings.Contains(s, "other system not responding"):
+		return "peer-unresponsive"
+	case strings.Contains(s, "winsock"), strings.Contains(s, "network error"):
+		return "network-error"
+	case strings.Contains(s, "error"), strings.Contains(s, "fatal"), strings.Contains(s, "exception"), strings.Contains(s, "failed"), strings.Contains(s, "cannot"):
+		return "generic-error"
+	case s == "red alert", s == "command & conquer red alert", s == "command & conquer: red alert":
+		return "game-title"
+	default:
+		return "unclassified"
+	}
+}
+
+func TestRA1WindowMessageClassification(t *testing.T) {
+	for _, item := range []struct{ raw, want string }{
+		{"Error - Unable to allocate primary video buffer", "video-buffer"},
+		{"Unable to set video mode", "video-mode"},
+		{"Unable to read scenario", "scenario"},
+		{"Please insert the CD-ROM", "disc-request"},
+		{"Other system not responding", "peer-unresponsive"},
+		{"Red Alert", "game-title"},
+		{"some private path or remote address", "unclassified"},
+		{"", "empty"},
+	} {
+		if got := ra1WindowMessageKind(item.raw); got != item.want {
+			t.Fatalf("unexpected startup category %q, wanted %q", got, item.want)
+		}
+	}
+}

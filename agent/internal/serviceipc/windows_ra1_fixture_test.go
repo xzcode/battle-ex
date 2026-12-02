@@ -15,8 +15,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/xzcode/battle-ex/agent/internal/roomnet"
+	"golang.org/x/sys/windows"
 )
 
 type ra1Result struct {
@@ -52,8 +54,9 @@ func ra1SHA(t *testing.T, path, expected string) []byte {
 // ra1StartupSnapshot is diagnostic only. It never satisfies the game-port
 // gate. Output is restricted to the launched PID, normalized local
 // endpoint classes, and non-sensitive window/session metadata.
-func ra1StartupSnapshot(t *testing.T, pid int, localIP string) {
+func ra1StartupSnapshot(t *testing.T, pid int, localIP, root, initialSpawn string) {
 	t.Helper()
+	ra1NativeStartupSnapshot(t, pid, root, initialSpawn)
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	script := fmt.Sprintf(`$ErrorActionPreference='Stop'
@@ -72,12 +75,7 @@ $udp=@(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetUDPEndpo
   @{port=[int]$_.LocalPort;addressClass=$kind}
 })
 $tcp=@(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetTCPConnection -Filter "OwningProcess = $gamePid" | ForEach-Object { @{port=[int]$_.LocalPort;state=[string]$_.State} })
-$draw='unknown'
-try {
-  $modules=@($p.Modules | Where-Object {$_.ModuleName -ieq 'ddraw.dll'})
-  $draw=if($modules.Count -gt 0){'loaded'}else{'not-observed'}
-} catch {}
-@{gameSession=$p.SessionId;runnerSession=(Get-Process -Id $PID).SessionId;interactive=[Environment]::UserInteractive;window=$window;responding=$p.Responding;ddraw=$draw;udp=$udp;tcp=$tcp} | ConvertTo-Json -Compress -Depth 5
+@{gameSession=$p.SessionId;runnerSession=(Get-Process -Id $PID).SessionId;interactive=[Environment]::UserInteractive;window=$window;responding=$p.Responding;udp=$udp;tcp=$tcp} | ConvertTo-Json -Compress -Depth 5
 `, pid, localIP)
 	out, err := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script).Output()
 	if err != nil || len(out) > 8192 || !json.Valid(out) {
@@ -209,7 +207,7 @@ func runRA1Fixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier 
 	}
 	defer func() {
 		if t.Failed() {
-			ra1StartupSnapshot(t, cmd.Process.Pid, localIP)
+			ra1StartupSnapshot(t, cmd.Process.Pid, localIP, root, settings)
 		}
 		_ = cmd.Process.Kill()
 		select {
@@ -337,4 +335,172 @@ func runRA1Fixture(t *testing.T, role, localIP, remoteIP, nonce string, barrier 
 		t.Fatal(err)
 	}
 	return result
+}
+
+// Use TH32CS_SNAPMODULE32 as well as TH32CS_SNAPMODULE: a 64-bit Go
+// test runner must inspect the WOW64 game's actual 32-bit module list.
+// A query failure is distinct from a successful snapshot with no match.
+func ra1ModuleOrigin(pid uint32, module, expected string) (string, error) {
+	var snap windows.Handle
+	var err error
+	for i := 0; i < 3; i++ {
+		snap, err = windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPMODULE|windows.TH32CS_SNAPMODULE32, pid)
+		if err != windows.ERROR_BAD_LENGTH {
+			break
+		}
+	}
+	if err != nil {
+		return "unknown", err
+	}
+	defer windows.CloseHandle(snap)
+	entry := windows.ModuleEntry32{Size: uint32(windows.SizeofModuleEntry32)}
+	if err = windows.Module32First(snap, &entry); err != nil {
+		return "unknown", err
+	}
+	for i := 0; i < 2048; i++ {
+		if entry.ProcessID != pid {
+			return "unknown", fmt.Errorf("unexpected module owner")
+		}
+		if strings.EqualFold(windows.UTF16ToString(entry.Module[:]), module) {
+			if expected == "" {
+				return "observed", nil
+			}
+			if strings.EqualFold(filepath.Clean(windows.UTF16ToString(entry.ExePath[:])), filepath.Clean(expected)) {
+				return "fixture-local", nil
+			}
+			return "other-location", nil
+		}
+		if err = windows.Module32Next(snap, &entry); err == windows.ERROR_NO_MORE_FILES {
+			return "not-loaded", nil
+		} else if err != nil {
+			return "unknown", err
+		}
+	}
+	return "unknown", fmt.Errorf("module enumeration bound reached")
+}
+
+// Snapshot only the fixture PID's visible windows and their own static
+// text controls. Read-only, bounded WM_GETTEXT on system controls; no
+// clicks, key events, hooks, injection or raw dialog content in logs.
+func ra1WindowCategories(pid uint32) (int, int, []string) {
+	user32 := windows.NewLazySystemDLL("user32.dll")
+	enumWindows := user32.NewProc("EnumWindows")
+	enumChildren := user32.NewProc("EnumChildWindows")
+	getPID := user32.NewProc("GetWindowThreadProcessId")
+	isVisible := user32.NewProc("IsWindowVisible")
+	getClass := user32.NewProc("GetClassNameW")
+	getTitle := user32.NewProc("GetWindowTextW")
+	sendTimeout := user32.NewProc("SendMessageTimeoutW")
+	deadline := time.Now().Add(3 * time.Second)
+	owned := func(hwnd uintptr) bool {
+		var actual uint32
+		getPID.Call(hwnd, uintptr(unsafe.Pointer(&actual)))
+		visible, _, _ := isVisible.Call(hwnd)
+		return actual == pid && visible != 0
+	}
+	class := func(hwnd uintptr) string {
+		var buf [64]uint16
+		getClass.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+		return windows.UTF16ToString(buf[:])
+	}
+	kinds := make([]string, 0, 8)
+	record := func(message string) {
+		kind := ra1WindowMessageKind(message)
+		for _, x := range kinds {
+			if x == kind {
+				return
+			}
+		}
+		if len(kinds) < 16 {
+			kinds = append(kinds, kind)
+		}
+	}
+	var windowsSeen, dialogsSeen, controlsSeen int
+	child := windows.NewCallback(func(hwnd, _ uintptr) uintptr {
+		if time.Now().After(deadline) || controlsSeen >= 32 {
+			return 0
+		}
+		if !owned(hwnd) || !strings.EqualFold(class(hwnd), "Static") {
+			return 1
+		}
+		controlsSeen++
+		var buf [512]uint16
+		var received uintptr
+		ok, _, _ := sendTimeout.Call(hwnd, 0x000d, uintptr(len(buf)),
+			uintptr(unsafe.Pointer(&buf[0])), 0x0002, 100, uintptr(unsafe.Pointer(&received)))
+		if ok != 0 {
+			record(windows.UTF16ToString(buf[:]))
+		}
+		return 1
+	})
+	top := windows.NewCallback(func(hwnd, _ uintptr) uintptr {
+		if time.Now().After(deadline) || windowsSeen >= 16 {
+			return 0
+		}
+		if !owned(hwnd) {
+			return 1
+		}
+		windowsSeen++
+		var title [512]uint16
+		getTitle.Call(hwnd, uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
+		record(windows.UTF16ToString(title[:]))
+		if class(hwnd) == "#32770" {
+			dialogsSeen++
+			enumChildren.Call(hwnd, child, 0)
+		}
+		return 1
+	})
+	enumWindows.Call(top, 0)
+	return windowsSeen, dialogsSeen, kinds
+}
+
+func ra1SpawnFileState(root, original string) string {
+	path := filepath.Join(root, "spawn.ini")
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > 32768 {
+		return "unavailable"
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "unavailable"
+	}
+	if string(raw) == original {
+		return "unchanged"
+	}
+	return "changed"
+}
+
+func ra1NativeStartupSnapshot(t *testing.T, pid int, root, original string) {
+	t.Helper()
+	ddraw, drawErr := ra1ModuleOrigin(uint32(pid), "ddraw.dll", filepath.Join(root, "ddraw.dll"))
+	if drawErr != nil {
+		ddraw = "query-failed"
+	}
+	winsock, sockErr := ra1ModuleOrigin(uint32(pid), "wsock32.dll", "")
+	if sockErr != nil {
+		winsock = "query-failed"
+	}
+	count, dialogs, kinds := ra1WindowCategories(uint32(pid))
+	t.Logf("RA1 native startup detail: ddraw=%s winsock=%s visibleWindows=%d dialogs=%d categories=%v spawnFile=%s",
+		ddraw, winsock, count, dialogs, kinds, ra1SpawnFileState(root, original))
+}
+
+func TestRA1NativeStartupDiagnostics(t *testing.T) {
+	got, err := ra1ModuleOrigin(uint32(os.Getpid()), "kernel32.dll", "")
+	if err != nil || got != "observed" {
+		t.Fatalf("native module observation failed: %s %v", got, err)
+	}
+	root := t.TempDir()
+	if ra1SpawnFileState(root, "test") != "unavailable" {
+		t.Fatal("absent config not detected")
+	}
+	if err := os.WriteFile(filepath.Join(root, "spawn.ini"), []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if ra1SpawnFileState(root, "test") != "unchanged" {
+		t.Fatal("unchanged config not detected")
+	}
+	if ra1SpawnFileState(root, "other") != "changed" {
+		t.Fatal("changed config not detected")
+	}
 }

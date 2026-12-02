@@ -189,7 +189,7 @@ jobs:
         env:
           BATTLE_RA1_NATIVE_PREFLIGHT: 'true'
         run: |
-          go test -v -count=1 -timeout=100s -run '^TestRA1(WFPABI|NativeWFPPreflight)$' ./internal/serviceipc
+          go test -v -count=1 -timeout=100s -run '^TestRA1(WFPABI|NativeWFPPreflight|NativeStartupDiagnostics|WindowMessageClassification)$' ./internal/serviceipc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Mark unavailable RA1 setup
         if: failure() && (steps.ra1downloadtest.outcome == 'failure' || steps.ra1install.outcome == 'failure' || steps.ra1build.outcome == 'failure' || steps.ra1wfp.outcome == 'failure')
