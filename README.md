@@ -6,12 +6,12 @@ A self-hostable PC game LAN multiplayer and competitive platform.
 
 [Repository](https://github.com/xzcode/ex-battle) · [Naming and compatibility](docs/EX_BATTLE_NAMING.md)
 
-Shared networking engine: [Network Core EX](https://github.com/xzcode/network-core-ex).
+Shared networking engine: [EX Network Core](https://github.com/xzcode/ex-network-core).
 
 **Status: M10 split MongoDB authority, scoped business/network queries and device lifecycle, compact paginated lobby, scoped room admission, independently paged casual worker matching and relay capacity baseline; production-scale and actual commercial-game acceptance remain open. No stable release yet.**
 
 Spring Boot WebFlux / Reactor Netty / Java 21 accounts and lobby, optional reactive MongoDB account persistence,
-Vue 3 desktop UI and a Go agent/relay integrating the pinned Network Core EX
+Vue 3 desktop UI and a Go agent/relay integrating the pinned EX Network Core
 candidate. Linux isolated real-room direct/relay, isolation and revocation
 tests pass. Multi-relay directory, node heartbeat, automatic migration and quality probes are implemented; see [M3 multi-relay configuration and acceptance](docs/M3_MULTIRELAY.md). Transport-only refresh, hot relay-directory reload and the relay monitor are documented in [M3 refresh and monitoring](docs/M3_PATH_REFRESH_AND_MONITOR.md). Optional shared MongoDB state and multi-instance deployment are documented in [M3.8 shared authority](docs/M3_CLUSTER.md). Local Windows game selection, executable validation, launch adapter and room build comparison are documented in [M4 game library](docs/M4_GAME_LIBRARY.md). The [M4 network service and game discovery](docs/M4_NETWORK_SERVICE_AND_DISCOVERY.md) adds a Windows x64 network-service kit, experimental room-scoped UDP discovery and a CS peer join adapter. See [M2 implementation and deployment configuration](docs/M2_IMPLEMENTATION.md)
 and [M1 implementation](docs/M1_IMPLEMENTATION.md). Windows x64 native SCM/Wintun and WSS UDP acceptance passed in GitHub Actions; the subsequent Windows installer smoke run also passed MSI and NSIS installation, native startup, clean exit and uninstall. Two real Windows game clients and complex NAT reliability remain acceptance gates.
@@ -49,7 +49,7 @@ Windows-first desktop client (Tauri 2 + Vue 3 + TypeScript), game lobby, private
 
 - Desktop UI communicates with a separate Go network agent using authenticated local IPC. Virtual adapters are installed with explicit OS permissions.
 - Product control plane: Java 21 / Spring Boot WebFlux + Reactor Netty, reactive HTTP/WebSocket and MongoDB Reactive Streams for account persistence; default standalone memory state, legacy shared MongoDB CAS, or opt-in replica-set mongo-split entity storage. Cross-entity fencing and production load validation remain development gates. Keep service/storage interfaces separable; no mandatory distributed cluster for initial development.
-- Network Core EX supplies peer transport, encrypted tunnels, NAT traversal, relay, discovery and optional Ethernet. No fork of the network implementation.
+- EX Network Core supplies peer transport, encrypted tunnels, NAT traversal, relay, discovery and optional Ethernet. No fork of the network implementation.
 - Room admission issues short-lived, room-scoped peer membership; joining/leaving/revocation updates authoritative snapshots. Separate room networks, default-deny forwarding and no unauthenticated public relay.
 - A game adapter declares discovery mode (L3 unicast, controlled UDP discovery, L2, dedicated server), version constraints, executable path, launch arguments and optional trusted result integration. No generic claim of anti-cheat or reliable win/loss detection.
 - Game packets stay on the encrypted data plane, independent of chat/lobby traffic. Choose direct path per peer, with authorized relay fallback.
@@ -74,7 +74,7 @@ First release gate: two real Windows clients can find and join a game, exchange 
 
 ## 中文
 
-EX Battle 是面向 PC 局域网游戏的自托管联机对战平台。首版以 Windows 为主，先打通房间、游戏发现、联机和启动，再增加竞技排名、录像和反作弊。网络核心统一复用 Network Core EX，不复制商业平台代码，不分发游戏本体。游戏适配目标不代表已兼容。
+EX Battle 是面向 PC 局域网游戏的自托管联机对战平台。首版以 Windows 为主，先打通房间、游戏发现、联机和启动，再增加竞技排名、录像和反作弊。网络核心统一复用 EX Network Core，不复制商业平台代码，不分发游戏本体。游戏适配目标不代表已兼容。
 
 ## Game compatibility
 

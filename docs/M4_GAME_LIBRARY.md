@@ -68,7 +68,7 @@ this is not anti-cheat or authoritative game-result verification.
 
 Room network panel can copy a verified local agent-reported peer IP. No
 broadcast forwarding or unrestricted L2 support is added by this M4 slice.
-Network Core EX's existing controlled discovery/TAP is Linux-only; Windows
+EX Network Core's existing controlled discovery/TAP is Linux-only; Windows
 Wintun provides L3 unicast, not transparent Ethernet. Windows privileged
 network service and secure service IPC/installation remain required; do not
 run the entire desktop renderer/game as administrator. No native Tauri

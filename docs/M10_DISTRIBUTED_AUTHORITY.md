@@ -159,7 +159,7 @@ connection reservations (active peer count n, n*(n-1) connection slots
 for the full mesh). Selection considers existing reservations plus measured
 load without double counting reservations already in use. Reservations
 are updated transactionally with allocation and expire/release when the
-room or lease expires. The current Network Core EX relay supports at
+room or lease expires. The current EX Network Core relay supports at
 most 256 connection slots per node; oversized full-relay demand is rejected
 with no-capacity rather than claiming guaranteed service. Direct P2P
 remains preferred, but this policy conservatively reserves fallback

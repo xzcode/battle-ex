@@ -1,6 +1,6 @@
 # M3.6 / M3.7 / M3.9: transport refresh, live relay configuration and monitoring
 
-2026-11-27. Development baseline. Java 21 / Spring Boot WebFlux / Reactor Netty remains the control plane. The Go agent pins Network Core EX candidate `0c5a014ae732e8dd67d1517263d952905dec7843` (`v0.0.0-20261127090744-0c5a014ae732`), branch `codex/nc-m3-path-refresh`. This is not a stable upstream release and Network EX is unchanged.
+2026-11-27. Development baseline. Java 21 / Spring Boot WebFlux / Reactor Netty remains the control plane. The Go agent pins EX Network Core candidate `0c5a014ae732e8dd67d1517263d952905dec7843` (`v0.0.0-20261127090744-0c5a014ae732`), branch `codex/nc-m3-path-refresh`. This is not a stable upstream release and EX Network is unchanged.
 
 ## Transport-only updates
 
