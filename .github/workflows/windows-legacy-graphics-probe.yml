@@ -1,0 +1,39 @@
+name: Windows legacy x86 graphics readiness
+on:
+  push:
+    branches: ['test/meteor-907-preflight']
+    paths:
+      - '.github/workflows/windows-legacy-graphics-probe.yml'
+      - 'scripts/probe-windows-legacy-graphics.ps1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-legacy-graphics-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        peer: [a, b]
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Probe actual 32-bit D3D8 device and active desktop
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'legacy-graphics.json'
+          $ps32 = Join-Path $env:WINDIR 'SysWOW64/WindowsPowerShell/v1.0/powershell.exe'
+          & $ps32 -NoProfile -NonInteractive -File scripts/probe-windows-legacy-graphics.ps1 -OutputPath $output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: legacy-graphics-${{ matrix.peer }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/legacy-graphics.json
+          if-no-files-found: warn
+          retention-days: 7
