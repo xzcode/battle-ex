@@ -14,6 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   game-startup:
+    if: "!contains(github.event.head_commit.message, '[private handoff]')"
     strategy:
       fail-fast: false
       matrix:

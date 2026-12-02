@@ -1,0 +1,103 @@
+name: Meteor private actual Windows startup
+on:
+  push:
+    branches: ['test/meteor-907-preflight']
+    paths:
+      - '.github/workflows/windows-meteor-private-startup.yml'
+      - 'scripts/receive-meteor-private-fixture.ps1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: meteor-private-startup-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  game-startup:
+    if: github.ref == 'refs/heads/test/meteor-907-preflight' && github.repository == 'xzcode/ex-battle'
+    runs-on: windows-2025
+    timeout-minutes: 17
+    env:
+      BEX_METEOR_ROLE: a
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create single-run RSA handoff key
+        shell: pwsh
+        run: |
+          $openssl=Join-Path $env:ProgramFiles 'Git/usr/bin/openssl.exe'
+          if (-not (Test-Path -LiteralPath $openssl)) { throw 'OpenSSL unavailable' }
+          $private=Join-Path $env:RUNNER_TEMP 'meteor-private-handoff.pem'
+          $pubDir=Join-Path $env:RUNNER_TEMP 'meteor-public-handoff'
+          New-Item -ItemType Directory -Path $pubDir | Out-Null
+          & $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out $private 2>$null
+          if ($LASTEXITCODE -ne 0) { throw 'Key creation failed' }
+          & $openssl pkey -in $private -pubout -out (Join-Path $pubDir 'public.pem')
+          if ($LASTEXITCODE -ne 0) { throw 'Public key export failed' }
+          @{runId=$env:GITHUB_RUN_ID;attempt=$env:GITHUB_RUN_ATTEMPT;headSha=$env:GITHUB_SHA;repository=$env:GITHUB_REPOSITORY} | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $pubDir 'identity.json') -Encoding utf8NoBOM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meteor-private-handoff-public-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/meteor-public-handoff/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Receive encrypted transfer link and verify exact candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pwsh -NoProfile -NonInteractive -File scripts/receive-meteor-private-fixture.ps1
+      - name: Compare actual enhanced and earlier game startup in separate restricted jobs
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference=$false
+          $results=@{}
+          foreach ($variant in @('enhanced','earlier')) {
+            $root=Join-Path $env:RUNNER_TEMP 'battle-ex-meteor-ci'
+            if ($variant -eq 'earlier' -and -not (Test-Path -LiteralPath (Join-Path $root 'earlier/app/Meteor.exe'))) {
+              Write-Host 'OPEN: earlier exact archive entry not prepared'
+              $results[$variant]=2
+              continue
+            }
+            pwsh -NoProfile -NonInteractive -File scripts/test-ci-meteor-startup.ps1 -Variant $variant
+            $results[$variant]=$LASTEXITCODE
+          }
+          Write-Host ('Enhanced exit=' + $results.enhanced + '; earlier exit=' + $results.earlier)
+          if ($results.enhanced -ne 0 -and $results.earlier -ne 0) { exit 2 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: meteor-private-startup-summary
+          path: |
+            ${{ runner.temp }}/battle-ex-meteor-ci/startup-*.json
+            ${{ runner.temp }}/battle-ex-meteor-ci/archive-comparison.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove candidate and all disposable game files
+        if: always()
+        shell: pwsh
+        run: |
+          $work=Join-Path $env:RUNNER_TEMP 'battle-ex-meteor-ci'
+          $games=@((Join-Path $work 'unpacked/app/Meteor.exe'),(Join-Path $work 'earlier/app/Meteor.exe'))
+          $live=@(Get-CimInstance Win32_Process -Filter "Name='Meteor.exe'" | Where-Object { $_.ExecutablePath -in $games })
+          foreach ($p in $live) { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop }
+          $group='BattleEX Meteor Startup ' + $env:GITHUB_RUN_ID + ' ' + $env:BEX_METEOR_ROLE
+          $rules=@(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object Group -eq $group)
+          foreach ($rule in $rules) {
+            if ((Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule).Program -notin $games) { throw 'Unexpected rule scope' }
+            $rule | Remove-NetFirewallRule
+          }
+          if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+          if (Test-Path -LiteralPath $work) { throw 'Game cleanup incomplete' }
+          Write-Host 'PASS: isolated game files and fixture rules removed'
+
+      - name: Remove ephemeral key and ciphertext
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($name in @('meteor-private-handoff.pem','meteor-handoff.bin','meteor-handoff-url.txt','meteor-public-handoff')) {
+            $p=Join-Path $env:RUNNER_TEMP $name
+            if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+          }

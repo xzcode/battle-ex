@@ -28,22 +28,39 @@ EXTRACTOR = ("https://github.com/dscharrer/innoextract/releases/download/1.9/inn
              "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065", 2 * 1024 * 1024)
 ROLE = os.environ.get("BEX_METEOR_ROLE")
 ROOT = Path(os.environ["RUNNER_TEMP"]) / "battle-ex-meteor-ci"
-ENDPOINT = os.environ["BEX_METEOR_ENDPOINT"]
-AUDIENCE = os.environ["BEX_METEOR_AUDIENCE"]
+PRIVATE_URL = os.environ.pop("BEX_PRIVATE_FIXTURE_URL", "")
+ENDPOINT = os.environ.get("BEX_METEOR_ENDPOINT", "")
+AUDIENCE = os.environ.get("BEX_METEOR_AUDIENCE", "")
 if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true" or
     os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or
     os.environ.get("GITHUB_REPOSITORY") != "xzcode/ex-battle" or
     os.environ.get("GITHUB_REF") != "refs/heads/test/meteor-907-preflight" or ROLE not in ("a","b")):
     raise RuntimeError("restricted to the specified hosted Windows CI")
-u = urllib.parse.urlsplit(ENDPOINT)
-if u.scheme != "https" or not u.hostname or not u.hostname.endswith(".trycloudflare.com") or u.netloc != u.hostname or u.path or u.query or u.fragment:
-    raise RuntimeError("invalid temporary HTTPS endpoint")
+if PRIVATE_URL:
+    u = urllib.parse.urlsplit(PRIVATE_URL)
+    if (u.scheme != "https" or not u.hostname
+            or not __import__("re").fullmatch(r"usr-[a-z0-9]+\.gatewayusercontent\.com",u.hostname)
+            or u.netloc != u.hostname or u.fragment or not u.path):
+        raise RuntimeError("invalid private fixture link")
+else:
+    u = urllib.parse.urlsplit(ENDPOINT)
+    if u.scheme != "https" or not u.hostname or not u.hostname.endswith(".trycloudflare.com") or u.netloc != u.hostname or u.path or u.query or u.fragment:
+        raise RuntimeError("invalid temporary HTTPS endpoint")
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise RuntimeError("redirect not allowed on authenticated transfer")
 
 opener = urllib.request.build_opener(NoRedirect())
+
+class HTTPSOnlyRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u = urllib.parse.urlsplit(newurl)
+        if u.scheme != "https" or not u.hostname or u.username or u.password:
+            raise RuntimeError("non-HTTPS transfer redirect rejected")
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+private_opener = urllib.request.build_opener(HTTPSOnlyRedirect())
 
 def token():
     url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
@@ -53,6 +70,10 @@ def token():
         return json.load(response)["value"]
 
 def request(path, data=None, content_type=None, role=None):
+    if PRIVATE_URL:
+        if path != "/package" or data is not None:
+            raise RuntimeError("private fixture link permits only package download")
+        return private_opener.open(urllib.request.Request(PRIVATE_URL,headers={"Cache-Control":"no-cache, no-store"}),timeout=90)
     headers = {"Authorization": "Bearer " + token(), "Cache-Control":"no-cache, no-store"}
     if content_type: headers["Content-Type"]=content_type
     return opener.open(urllib.request.Request(ENDPOINT + path + "/" + (role or ROLE),data=data,headers=headers),timeout=90)
@@ -68,7 +89,7 @@ def prepare():
         try:
             h = hashlib.sha256(); count = 0
             with request("/package") as r, package.open("wb") as f:
-                if r.status != 200 or r.headers.get("Content-Length") != str(SIZE):
+                if r.status != 200 or (r.headers.get("Content-Length") != str(SIZE) and not (PRIVATE_URL and r.headers.get("Content-Length") is None)):
                     raise RuntimeError("unexpected package response")
                 while True:
                     part = r.read(1024*1024)
