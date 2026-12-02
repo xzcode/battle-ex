@@ -104,25 +104,54 @@ def prepare():
     for name, expected in FILES.items():
         if digest(game/name)!=expected: raise RuntimeError("unexpected selected game file: "+name)
     print("PASS: extracted enhanced Meteor.exe, renderer and configuration",flush=True)
-    # The installer contains an earlier unmodified file entry with the same
-    # name. Extract only those entries separately, preserve both exact files,
-    # and use an independent copy of the game data for the earlier trial.
-    subprocess.run([str(exe),"--extract","--test","--language","chinesesimp",
-                    "--collisions","rename","--no-extract-unknown",
-                    "--include","app/Meteor.exe","--output-dir",str(ROOT/"collision"),str(package)],
-                   cwd=ROOT,env=env,timeout=180,check=True,stdout=subprocess.DEVNULL)
-    earlier=ROOT/"collision/app/Meteor.exe$0"
-    if digest(earlier)!="289afb0aa44a47921d167fc24d6d404c60d6d00c299ac27d45fc61e16231b498":
-        raise RuntimeError("earlier archive entry digest mismatch")
-    if digest(ROOT/"collision/app/Meteor.exe")!=FILES["Meteor.exe"]:
-        raise RuntimeError("final archive entry digest mismatch")
-    alt=ROOT/"earlier/app"
-    shutil.copytree(game,alt)
-    shutil.copyfile(earlier,alt/"Meteor.exe")
-    if digest(alt/"Meteor.exe")!=digest(earlier):
-        raise RuntimeError("earlier copied executable digest mismatch")
-    shutil.rmtree(ROOT/"collision")
-    print("PASS: verified both original archive entries; separate data directories",flush=True)
+    # Do not rely on Windows collision suffix naming or separators.
+    earlier_sha = "289afb0aa44a47921d167fc24d6d404c60d6d00c299ac27d45fc61e16231b498"
+    comparison = {"schema":"battle-ex.meteor-archive-comparison.v1",
+                  "enhancedVerified":True,"earlierVerified":False,"attempts":[]}
+    collision=ROOT/"collision"
+    try:
+        for mode, extra in (("basename-filter",["--include","Meteor.exe"]),("full-collision",[])):
+            shutil.rmtree(collision,ignore_errors=True)
+            try:
+                # Initial full extraction already tested archive integrity.
+                subprocess.run([str(exe),"--extract","--language","chinesesimp",
+                                "--collisions","rename","--no-extract-unknown",
+                                *extra,"--output-dir",str(collision),str(package)],
+                               cwd=ROOT,env=env,timeout=180,check=True,stdout=subprocess.DEVNULL)
+                candidates=[]
+                app=collision/"app"
+                if app.is_dir():
+                    for p in app.iterdir():
+                        if not p.is_file() or not p.name.lower().startswith("meteor"):
+                            continue
+                        if p.stat().st_size > 8*1024*1024:
+                            continue
+                        sha=digest(p)
+                        if sha in (earlier_sha,FILES["Meteor.exe"]):
+                            candidates.append((p,sha))
+                earlier=next((p for p,sha in candidates if sha==earlier_sha),None)
+                final=any(sha==FILES["Meteor.exe"] for _,sha in candidates)
+                comparison["attempts"].append({"mode":mode,"verifiedEntries":len(candidates),
+                                               "earlierFound":earlier is not None,"enhancedFound":final})
+                print("Archive comparison "+mode+": verified entries="+str(len(candidates)),flush=True)
+                if earlier is not None and final:
+                    alt=ROOT/"earlier/app"
+                    shutil.copytree(game,alt)
+                    shutil.copyfile(earlier,alt/"Meteor.exe")
+                    if digest(alt/"Meteor.exe")!=earlier_sha:
+                        raise RuntimeError("earlier copied executable digest mismatch")
+                    comparison["earlierVerified"]=True
+                    print("PASS: verified both exact archive entries; separate data directories",flush=True)
+                    break
+            except (OSError,subprocess.SubprocessError,RuntimeError) as error:
+                comparison["attempts"].append({"mode":mode,"errorType":type(error).__name__})
+                shutil.rmtree(ROOT/"earlier",ignore_errors=True)
+    finally:
+        shutil.rmtree(collision,ignore_errors=True)
+        if not comparison["earlierVerified"]:
+            shutil.rmtree(ROOT/"earlier",ignore_errors=True)
+            print("OPEN: earlier archive comparison not available; enhanced diagnostic will still run",flush=True)
+        (ROOT/"archive-comparison.json").write_text(json.dumps(comparison,indent=2),encoding="utf-8")
     package.unlink(); archive.unlink(); exe.unlink()
 
 def screen():

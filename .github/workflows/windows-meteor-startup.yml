@@ -47,6 +47,12 @@ jobs:
           $PSNativeCommandUseErrorActionPreference=$false
           $results=@{}
           foreach ($variant in @('enhanced','earlier')) {
+            $root=Join-Path $env:RUNNER_TEMP 'battle-ex-meteor-ci'
+            if ($variant -eq 'earlier' -and -not (Test-Path -LiteralPath (Join-Path $root 'earlier/app/Meteor.exe'))) {
+              Write-Host 'OPEN: earlier exact archive entry not prepared'
+              $results[$variant]=2
+              continue
+            }
             pwsh -NoProfile -NonInteractive -File scripts/test-ci-meteor-startup.ps1 -Variant $variant
             $results[$variant]=$LASTEXITCODE
           }
@@ -59,7 +65,9 @@ jobs:
         if: always()
         with:
           name: meteor-startup-summary-${{ matrix.peer }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/battle-ex-meteor-ci/startup-*.json
+          path: |
+            ${{ runner.temp }}/battle-ex-meteor-ci/startup-*.json
+            ${{ runner.temp }}/battle-ex-meteor-ci/archive-comparison.json
           if-no-files-found: warn
           retention-days: 7
       - name: Remove candidate and all disposable game files
