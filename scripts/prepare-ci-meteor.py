@@ -68,7 +68,7 @@ opener = urllib.request.build_opener(NoRedirect())
 fixture_opener = opener
 if PINNED_CA_SHA256:
     pem = Path(__file__).with_name("meteor-fixture-public-ca.pem")
-    if hashlib.sha256(pem.read_bytes()).hexdigest() != PINNED_CA_SHA256:
+    if hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem.read_text(encoding="ascii"))).hexdigest() != PINNED_CA_SHA256:
         raise RuntimeError("direct fixture certificate digest mismatch")
     context = ssl.create_default_context(cafile=str(pem))
     context.minimum_version = ssl.TLSVersion.TLSv1_2
