@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import ssl
 import subprocess
 import sys
 import time
@@ -33,15 +34,18 @@ LOCAL_FIXTURE = os.environ.pop("BEX_RCM_LOCAL_FIXTURE", "")
 PRIVATE_URL = os.environ.pop("BEX_PRIVATE_FIXTURE_URL", "")
 ENDPOINT = os.environ.get("BEX_METEOR_ENDPOINT", "")
 AUDIENCE = os.environ.get("BEX_METEOR_AUDIENCE", "")
+PINNED_CA_SHA256 = os.environ.get("BEX_METEOR_PINNED_CA_SHA256", "")
 if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true" or
     os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or
     os.environ.get("GITHUB_REPOSITORY") != "xzcode/ex-battle" or
     os.environ.get("GITHUB_REF") != "refs/heads/test/meteor-907-preflight" or ROLE not in ("a","b")):
     raise RuntimeError("restricted to the specified hosted Windows CI")
 if LOCAL_FIXTURE:
-    if LOCAL_FIXTURE != "1" or PRIVATE_URL or ENDPOINT:
+    if LOCAL_FIXTURE != "1" or PRIVATE_URL or ENDPOINT or PINNED_CA_SHA256:
         raise RuntimeError("invalid local fixture mode")
 elif PRIVATE_URL:
+    if PINNED_CA_SHA256:
+        raise RuntimeError("conflicting fixture transport configuration")
     u = urllib.parse.urlsplit(PRIVATE_URL)
     if (u.scheme != "https" or not u.hostname
             or not __import__("re").fullmatch(r"usr-[a-z0-9]+\.gatewayusercontent\.com",u.hostname)
@@ -49,7 +53,11 @@ elif PRIVATE_URL:
         raise RuntimeError("invalid private fixture link")
 else:
     u = urllib.parse.urlsplit(ENDPOINT)
-    if u.scheme != "https" or not u.hostname or not u.hostname.endswith(".trycloudflare.com") or u.netloc != u.hostname or u.path or u.query or u.fragment:
+    if PINNED_CA_SHA256:
+        if (u.scheme != "https" or u.hostname != "43.167.25.223" or
+                u.port != 19087 or u.netloc != "43.167.25.223:19087" or u.path or u.query or u.fragment):
+            raise RuntimeError("unexpected direct fixture endpoint")
+    elif u.scheme != "https" or not u.hostname or not u.hostname.endswith(".trycloudflare.com") or u.netloc != u.hostname or u.path or u.query or u.fragment:
         raise RuntimeError("invalid temporary HTTPS endpoint")
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -57,6 +65,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise RuntimeError("redirect not allowed on authenticated transfer")
 
 opener = urllib.request.build_opener(NoRedirect())
+fixture_opener = opener
+if PINNED_CA_SHA256:
+    pem = Path(__file__).with_name("meteor-fixture-public-ca.pem")
+    if hashlib.sha256(pem.read_bytes()).hexdigest() != PINNED_CA_SHA256:
+        raise RuntimeError("direct fixture certificate digest mismatch")
+    context = ssl.create_default_context(cafile=str(pem))
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    fixture_opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=context))
+    # The GitHub OIDC token endpoint uses the normal system trust store.
+    # This temporary certificate is trusted only by the fixture HTTPS client.
+
 
 class HTTPSOnlyRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -81,7 +100,7 @@ def request(path, data=None, content_type=None, role=None):
         return private_opener.open(urllib.request.Request(PRIVATE_URL,headers={"Cache-Control":"no-cache, no-store"}),timeout=90)
     headers = {"Authorization": "Bearer " + token(), "Cache-Control":"no-cache, no-store"}
     if content_type: headers["Content-Type"]=content_type
-    return opener.open(urllib.request.Request(ENDPOINT + path + "/" + (role or ROLE),data=data,headers=headers),timeout=90)
+    return fixture_opener.open(urllib.request.Request(ENDPOINT + path + "/" + (role or ROLE),data=data,headers=headers),timeout=90)
 
 def digest(path):
     with path.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()

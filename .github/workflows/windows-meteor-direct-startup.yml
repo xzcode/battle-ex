@@ -1,0 +1,90 @@
+name: Meteor direct authenticated Windows startup
+on:
+  push:
+    branches: ['test/meteor-907-preflight']
+    paths:
+      - '.github/workflows/windows-meteor-direct-startup.yml'
+      - 'scripts/meteor-fixture-public-ca.pem'
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: meteor-direct-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  game-startup:
+    if: github.repository == 'xzcode/ex-battle' && github.ref == 'refs/heads/test/meteor-907-preflight' && github.run_attempt == 1
+    strategy:
+      fail-fast: false
+      matrix:
+        peer: [a]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      BEX_METEOR_ROLE: ${{ matrix.peer }}
+      BEX_METEOR_ENDPOINT: https://43.167.25.223:19087
+      BEX_METEOR_AUDIENCE: ex-battle-meteor-19087-b4538e39fd613e9223ea173c3731f2f2
+      BEX_METEOR_PINNED_CA_SHA256: 6b726097fdb4bf2fa331bcf4d8620c012a47bd2080b0ad0d9295373f523d1147
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate diagnostic script syntax before downloading
+        shell: pwsh
+        run: |
+          $tokens=$null; $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts/test-ci-meteor-startup.ps1).Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count -gt 0) { $errors | Write-Host; throw 'Startup diagnostic syntax invalid' }
+          python -m py_compile scripts/prepare-ci-meteor.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Privately transfer exact candidate and extract without installer execution
+        run: python scripts/prepare-ci-meteor.py prepare
+      - name: Compare actual enhanced and earlier game startup in separate restricted jobs
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference=$false
+          $results=@{}
+          foreach ($variant in @('enhanced','earlier')) {
+            $root=Join-Path $env:RUNNER_TEMP 'battle-ex-meteor-ci'
+            if ($variant -eq 'earlier' -and -not (Test-Path -LiteralPath (Join-Path $root 'earlier/app/Meteor.exe'))) {
+              Write-Host 'OPEN: earlier exact archive entry not prepared'
+              $results[$variant]=2
+              continue
+            }
+            pwsh -NoProfile -NonInteractive -File scripts/test-ci-meteor-startup.ps1 -Variant $variant
+            $results[$variant]=$LASTEXITCODE
+          }
+          Write-Host ('Enhanced exit=' + $results.enhanced + '; earlier exit=' + $results.earlier)
+          if ($results.enhanced -ne 0 -and $results.earlier -ne 0) { exit 2 }
+      - name: Return game window evidence through the private endpoint
+        if: always()
+        run: python scripts/prepare-ci-meteor.py screen
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: meteor-direct-startup-summary-${{ matrix.peer }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/battle-ex-meteor-ci/startup-*.json
+            ${{ runner.temp }}/battle-ex-meteor-ci/archive-comparison.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove candidate and all disposable game files
+        if: always()
+        shell: pwsh
+        run: |
+          $work=Join-Path $env:RUNNER_TEMP 'battle-ex-meteor-ci'
+          $games=@((Join-Path $work 'unpacked/app/Meteor.exe'),(Join-Path $work 'earlier/app/Meteor.exe'))
+          $live=@(Get-CimInstance Win32_Process -Filter "Name='Meteor.exe'" | Where-Object { $_.ExecutablePath -in $games })
+          foreach ($p in $live) { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop }
+          $group='BattleEX Meteor Startup ' + $env:GITHUB_RUN_ID + ' ' + $env:BEX_METEOR_ROLE
+          $rules=@(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object Group -eq $group)
+          foreach ($rule in $rules) {
+            if ((Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule).Program -notin $games) { throw 'Unexpected rule scope' }
+            $rule | Remove-NetFirewallRule
+          }
+          if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+          if (Test-Path -LiteralPath $work) { throw 'Game cleanup incomplete' }
+          Write-Host 'PASS: isolated game files and fixture rules removed'
