@@ -1,44 +1,46 @@
 {
-  "brand_version": "1.0",
-  "revision": "v1.0.0-rollout.1",
+  "brand_version": "2.0",
+  "revision": "2.4",
   "repository": "xzcode/ex-brand",
-  "commit": "7086bb1e6c74a72b023703cd52630376118e7777",
+  "commit": "d323d9f81769b0c82ec561887cd49130a57c15c4",
   "product": "battle-ex",
-  "native_sha256": "bac4a9a18a6ea37c2575da848e5d5e31e3e3224befbadcee6a289c4b886d4752",
-  "quality": "approved source-derived raster exports; not native HD",
+  "native_sha256": "3ad341ac0ad0e46f71366c96bf2cc32a5685b8780ab87f63f7716ff83f8ede70",
+  "quality": "Verified approved raster source, transparent platform exports; larger sizes interpolated.",
+  "current_asset_id": "ex-battle",
+  "source_sha256": "43307fa943bb4cbf95dde0a5ac74f919442ab34b57cbfec0767d92ebbeefc6ec",
   "files": {
     "assets/ex-brand/icon.png": {
-      "sha256": "bac4a9a18a6ea37c2575da848e5d5e31e3e3224befbadcee6a289c4b886d4752",
-      "source": "icons/battle-ex/native.png"
-    },
-    "apps/desktop/src-tauri/icons/32x32.png": {
-      "sha256": "a7bf9538706cafd266f0716410ab0c988f842e75e3e6619280bafaf586b02089",
-      "source": "icons/battle-ex/32.png"
-    },
-    "apps/desktop/src-tauri/icons/128x128.png": {
-      "sha256": "68f885a2cc88edecf152eb922f5c59d39b39af21fb9a6e0d4f774524440fcc6c",
-      "source": "icons/battle-ex/128.png"
-    },
-    "apps/desktop/src-tauri/icons/128x128@2x.png": {
-      "sha256": "ee4d97800badff7c00f9cc7f8ae010f38d76ca97929d6c046ba9754116667920",
-      "source": "icons/battle-ex/256.png"
-    },
-    "apps/desktop/src-tauri/icons/icon.ico": {
-      "sha256": "fd60309f24800b7e731093d18ed20247a63eac8a05a2e99cdb1b97c164638a23",
-      "source": "icons/battle-ex/icon.ico"
-    },
-    "apps/desktop/src-tauri/icons/icon.icns": {
-      "sha256": "48a3fcc54efb06158d0e5acd4710c5802112fb02a416f19dac935504f4a6e697",
-      "source": "icons/battle-ex/icon.icns"
-    },
-    "apps/desktop/src-tauri/icons/icon.png": {
-      "sha256": "96b3d1a29a032776f93b8918d80f761b444ce325f1e67f571b3de591943ee18b",
-      "source": "icons/battle-ex/512.png"
+      "sha256": "3ad341ac0ad0e46f71366c96bf2cc32a5685b8780ab87f63f7716ff83f8ede70",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-battle/native.png"
     },
     "apps/desktop/public/ex-brand.png": {
-      "sha256": "bac4a9a18a6ea37c2575da848e5d5e31e3e3224befbadcee6a289c4b886d4752",
-      "source": "icons/battle-ex/native.png"
+      "sha256": "3ad341ac0ad0e46f71366c96bf2cc32a5685b8780ab87f63f7716ff83f8ede70",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-battle/native.png"
+    },
+    "apps/desktop/src-tauri/icons/128x128.png": {
+      "sha256": "672678bdfd2fa74b7465e3df68089e348f91941a002b6fcd7d5ee3c103e6c431",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-battle/128.png"
+    },
+    "apps/desktop/src-tauri/icons/128x128@2x.png": {
+      "sha256": "39e4760b19c7bb8759c99b38b5e2b04d3a6fdce70b7c030cf44adbb4ee73249c",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-battle/256.png"
+    },
+    "apps/desktop/src-tauri/icons/32x32.png": {
+      "sha256": "64b395453619e26d3998e08f2113c827655711e7984490883d94b7c532b8f8ad",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-battle/32.png"
+    },
+    "apps/desktop/src-tauri/icons/icon.icns": {
+      "sha256": "62bcdf979ce6c41d08e15b30885f3458804b0d642b6299055c4a628235b88668",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-battle/icon.icns"
+    },
+    "apps/desktop/src-tauri/icons/icon.ico": {
+      "sha256": "12a63c7490f2ee7768197a4399eb3f9fb44c2885cc26147b209da351f837505e",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-battle/icon.ico"
+    },
+    "apps/desktop/src-tauri/icons/icon.png": {
+      "sha256": "6347c79baa8aab13ddf9f4cab019df5b28370a827bd5a5a2ba3b1009365d9ee3",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-battle/512.png"
     }
   },
-  "notes": "All product logos use the same locked artwork. Existing system status/notification glyphs are not product logos."
+  "notes": "Existing status/tray glyphs and application identifiers are unchanged. Mobile builds and native shell appearance still require platform verification."
 }
